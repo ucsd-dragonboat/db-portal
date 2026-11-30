@@ -37,8 +37,9 @@ export type RidesSheetInput = {
 }
 
 /** `f`: `v` is one of the template's own formulas (anything else is written as text).
- * `box`: which of the cell's edges get the thick black border ('t', 'r', 'b', 'l'). */
-export type SheetCell = { v?: string; f?: true; box?: string; bg?: string; fg?: string; bold?: boolean; italic?: boolean; align?: 'left' | 'center' | 'right'; size?: number; colspan?: number; rowspan?: number }
+ * `box`: which of the cell's edges get the thick black border ('t', 'r', 'b', 'l').
+ * `driver`: a member's driver cell — publishing links it to their driver page. */
+export type SheetCell = { v?: string; f?: true; box?: string; driver?: string; bg?: string; fg?: string; bold?: boolean; italic?: boolean; align?: 'left' | 'center' | 'right'; size?: number; colspan?: number; rowspan?: number }
 /** null = covered by a merged cell (to its left or above). */
 export type SheetGrid = (SheetCell | null)[][]
 
@@ -101,7 +102,7 @@ export function buildRidesGrid(d: CarpoolDataV2, { nameOf, people, funFact, high
       let col = 1
       for (const car of list) {
         const w = widthOf(car)
-        set(driverRow, col, { v: nameOf(car.driverId), bg: C.driver, bold: true, ...(w > 1 ? { colspan: w } : {}) })
+        set(driverRow, col, { v: nameOf(car.driverId), bg: C.driver, bold: true, ...(w > 1 ? { colspan: w } : {}), ...(car.driverId.startsWith('x:') ? {} : { driver: car.driverId }) })
         car.passengerIds.forEach((id, k) => set(driverRow + 1 + Math.floor(k / w), col + (k % w),
           { v: nameOf(id), bg: which === 'onCampus' && highlight.has(id) ? C.highlight : C.white }))
         // Car comments ("6AM Time Trial", "LEAVE ASAP") on one row under the passengers.
@@ -287,8 +288,9 @@ function apiColor(hex: string) {
  * pasting the Copy for Sheets table into A1 of a blank tab: wipe the tab (values,
  * formats, merges), grow it when the grid is bigger, then write cells, merges and the
  * big cars' borders.
- * Only `f` cells become formulas — names and answers stay text even if they start with "=". */
-export function gridToSheetRequests(grid: SheetGrid, sheet: { sheetId: number; rowCount: number; columnCount: number }): object[] {
+ * Only `f` cells become formulas — names and answers stay text even if they start with "=".
+ * `driverLink`: the URL a member's driver cell links to (their driver page). */
+export function gridToSheetRequests(grid: SheetGrid, sheet: { sheetId: number; rowCount: number; columnCount: number }, driverLink?: (driverId: string) => string): object[] {
   const { sheetId } = sheet
   const cols = Math.max(0, ...grid.map((r) => r.length))
   const requests: object[] = [
@@ -320,6 +322,7 @@ export function gridToSheetRequests(grid: SheetGrid, sheet: { sheetId: number; r
       const textFormat = {
         ...(c.bold && { bold: true }), ...(c.italic && { italic: true }), ...(c.size && { fontSize: c.size }),
         ...(c.fg && { foregroundColorStyle: { rgbColor: apiColor(c.fg) } }),
+        ...(c.driver && v && driverLink && { link: { uri: driverLink(c.driver) } }),
       }
       return {
         ...(v && { userEnteredValue: c.f ? { formulaValue: v } : { stringValue: v } }),

@@ -9,6 +9,7 @@ import RsvpForm from "./rsvp-form";
 import type { Rsvp } from "@/lib/database.types";
 import { layoutMembers, upgradeCarpoolData } from "@db/carpool";
 import CarpoolSheetView from "@/components/carpool-sheet-view";
+import { driverPagePath } from "@/lib/driver-trip";
 import RaceDayView from "@/components/race-day-view";
 import RichText from "@/components/rich-text";
 import ConfirmForm from "@/components/confirm-form";
@@ -33,7 +34,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
   const names: Record<string, string> = {};
   for (const t of teammates ?? []) names[t.id] = t.full_name || t.email;
   // Every published layout for the day, the one this member is in first.
-  const sheets = (carpools ?? []).map((c) => ({ name: c.name, data: upgradeCarpoolData(c.data, names) }))
+  const sheets = (carpools ?? []).map((c) => ({ id: c.id, name: c.name, data: upgradeCarpoolData(c.data, names) }))
     .sort((a, b) => Number(layoutMembers(b.data).has(userId)) - Number(layoutMembers(a.data).has(userId)));
   const list = (rsvps ?? []) as (Rsvp & { profile: { full_name: string } | null })[];
   const mine = list.find((r) => r.user_id === userId) ?? null;
@@ -65,7 +66,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
         {sheets.map((sh, i) => (
           <div key={i} className="mt-6">
             <h2 className="font-semibold mb-2">{sheets.length > 1 ? `Carpool — ${sh.name}` : "Carpool"}{sheets.length > 1 && i === 0 && layoutMembers(sh.data).has(userId) && <span className="ml-2 text-xs font-normal" style={{ color: "var(--g-green)" }}>you’re in this one</span>}</h2>
-            <CarpoolSheetView data={sh.data} names={names} />
+            <CarpoolSheetView data={sh.data} names={names} driverHref={(d) => !d.startsWith("x:") && (isAdmin || d === userId) ? driverPagePath(id, sh.id, d) : null} />
           </div>
         ))}
         <div className="mt-6">

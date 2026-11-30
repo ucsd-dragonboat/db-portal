@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
+import { headers } from "next/headers";
 import {
   guestMatchText, guestRiders, layoutMembers, layoutRiders, locationKey, movedRiders, optimizeCarpool, ridersIn, seatSnapshot, splitByCampus, upgradeCarpoolData,
   type CarpoolDataV2, type CostMatrix, type DirSet, type LatLon, type Rider,
@@ -72,7 +73,8 @@ export async function saveCarpool(carpoolId: string | null, eventId: string, nam
   const savedId = id;
   if (published) after(() => recordCarpoolTrips(org.id, eventId, savedId, clean));
   // Demo sandboxes never link Google, so there's no sheet to write.
-  const sheet = published && sheetGrid && !org.is_demo ? await writeCarpoolTab(org.id, savedId, sheetGrid) : undefined;
+  const h = await headers();
+  const sheet = published && sheetGrid && !org.is_demo ? await writeCarpoolTab(org.id, savedId, sheetGrid, `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`) : undefined;
   await revalidateDay(supabase, eventId);
   return { ok: true, id: savedId, sheet };
 }
