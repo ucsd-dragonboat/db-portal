@@ -2,6 +2,7 @@ import { gridToSheetRequests, type SheetGrid } from "@db/carpool";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { addTab, batchUpdate, getAccessToken, getSheetTabSizes, sheetViewUrl, tabTitle, SheetApiError } from "@/lib/google-sheets";
 import { fmtWeekday } from "@/lib/format";
+import { driverPagePath } from "@/lib/driver-trip";
 
 /** The team's carpool spreadsheet (null until linked, or before migration 0044 runs). */
 export async function getCarpoolSheetLink(orgId: string): Promise<{ spreadsheetId: string; linkedBy: string | null } | null> {
@@ -30,8 +31,9 @@ function cleanGrid(grid: unknown): SheetGrid | null {
     const n = (k: string, max: number) => (typeof x[k] === "number" && x[k] >= 1 ? Math.min(x[k] as number, max) : undefined);
     const hex = (k: string) => (/^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(s(k) ?? "") ? s(k) : undefined);
     const align = ["left", "center", "right"].includes(s("align") ?? "") ? (s("align") as "left" | "center" | "right") : undefined;
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     return {
-      v: s("v"), f: x.f === true ? true : undefined, bg: hex("bg"), fg: hex("fg"), bold: x.bold === true, italic: x.italic === true,
+      v: s("v"), f: x.f === true ? true : undefined, driver: uuid.test(s("driver") ?? "") ? s("driver") : undefined, bg: hex("bg"), fg: hex("fg"), bold: x.bold === true, italic: x.italic === true,
       align, size: n("size", 36), colspan: n("colspan", 60), rowspan: n("rowspan", 400),
       box: /^[trbl]{1,4}$/.test(s("box") ?? "") ? s("box") : undefined,
     };
@@ -41,8 +43,9 @@ function cleanGrid(grid: unknown): SheetGrid | null {
 export type SheetWrite = { url: string; tab: string } | { error: string };
 
 /** Publish path: write the layout's rides tab in the team's carpool spreadsheet — its own tab
- * from an earlier publish when it still exists, otherwise a new one. null = no sheet linked. */
-export async function writeCarpoolTab(orgId: string, carpoolId: string, rawGrid: unknown): Promise<SheetWrite | null> {
+ * from an earlier publish when it still exists, otherwise a new one. null = no sheet linked.
+ * `origin` (https://host): each member driver's name links to their driver page there. */
+export async function writeCarpoolTab(orgId: string, carpoolId: string, rawGrid: unknown, origin?: string): Promise<SheetWrite | null> {
   const link = await getCarpoolSheetLink(orgId);
   if (!link) return null;
   if (!link.linkedBy) return { error: "the admin who linked the carpool sheet left — link it again" };
@@ -68,7 +71,8 @@ export async function writeCarpoolTab(orgId: string, carpoolId: string, rawGrid:
       tab = { ...made, rowCount: 1000, columnCount: 26 }; // a new tab's default size
       await admin.from("carpools").update({ sheet_spreadsheet_id: link.spreadsheetId, sheet_tab_id: made.sheetId }).eq("id", cp.id);
     }
-    await batchUpdate(token, link.spreadsheetId, gridToSheetRequests(grid, tab));
+    const driverLink = origin ? (id: string) => `${origin}${driverPagePath(cp.event_id, cp.id, id)}` : undefined;
+    await batchUpdate(token, link.spreadsheetId, gridToSheetRequests(grid, tab, driverLink));
     return { url: sheetViewUrl(link.spreadsheetId, tab.sheetId), tab: tab.title };
   } catch (e) {
     console.error("[carpool-sheet]", carpoolId, e);

@@ -35,7 +35,7 @@ export async function proxy(request: NextRequest) {
   if (!user && !isPublic) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
-    url.searchParams.set("next", pathname);
+    url.searchParams.set("next", pathname + request.nextUrl.search); // keep ?driver= etc.
     return NextResponse.redirect(url);
   }
   if (user && pathname === "/login") {

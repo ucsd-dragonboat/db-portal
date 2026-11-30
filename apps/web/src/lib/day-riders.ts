@@ -12,6 +12,10 @@ export type DayRiders = {
   drivers: { id: string; seats: number }[];
   needsRide: string[];
   matchText: MatchText;
+  /** Where each rider is picked up / drives from, as written: pickup spot, typed
+   * address, else their profile address ("" = none). */
+  pickupText: Record<string, string>;
+  phone: Record<string, string>;
 };
 
 export async function loadDayRiders(supabase: SupabaseClient<Database>, orgId: string, eventId: string): Promise<DayRiders> {
@@ -20,13 +24,15 @@ export async function loadDayRiders(supabase: SupabaseClient<Database>, orgId: s
     supabase.from("pickup_locations").select("*").eq("org_id", orgId),
   ]);
   const pickupBy = new Map((pickups ?? []).map((p) => [p.id, p]));
-  const out: DayRiders = { riders: {}, drivers: [], needsRide: [], matchText: {} };
+  const out: DayRiders = { riders: {}, drivers: [], needsRide: [], matchText: {}, pickupText: {}, phone: {} };
   for (const r of (rs ?? []) as (Rsvp & { profile: Profile })[]) {
     const rr = riderFromRsvp(r, pickupBy);
     if (!rr) continue;
     out.riders[rr.rider.id] = rr.rider;
     const pk = r.pickup_location_id ? pickupBy.get(r.pickup_location_id) : null;
     out.matchText[rr.rider.id] = `${rr.rider.name} ${pk?.name ?? r.pickup_address ?? ""}`;
+    out.pickupText[rr.rider.id] = pk?.name ?? r.pickup_address ?? [r.profile.address, r.profile.city].filter(Boolean).join(", ");
+    if (r.profile.phone) out.phone[rr.rider.id] = r.profile.phone;
     if (rr.capacity != null) out.drivers.push({ id: rr.rider.id, seats: rr.capacity });
     if (r.ride === "needs_ride") out.needsRide.push(rr.rider.id);
   }

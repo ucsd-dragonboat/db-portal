@@ -267,6 +267,15 @@ describe('gridToSheetRequests: publishing writes the same tab as the paste', () 
     expect(at('B3').userEnteredFormat.backgroundColorStyle.rgbColor).toEqual(expect.objectContaining({ red: expect.any(Number) }))
   })
 
+  it('links member driver cells to their driver page, never guests or passengers', () => {
+    expect(at('B4').userEnteredFormat.textFormat.link).toBeUndefined() // no driverLink given
+    const d = sample()
+    d.back.onCampus.push(car('x:guest', []))
+    const linked = rowsOf(gridToSheetRequests(buildRidesGrid(d, { nameOf, people }), { sheetId: 7, rowCount: 1000, columnCount: 26 }, (id) => `https://p/drive?driver=${id}`) as Req[])
+    const links = linked.flatMap((r) => r.values).map((v) => v.userEnteredFormat?.textFormat?.link?.uri).filter(Boolean)
+    expect(links).toEqual(['https://p/drive?driver=d1', 'https://p/drive?driver=d2', 'https://p/drive?driver=b1'])
+  })
+
   it('grows a tab that is too small, and leaves a big enough one alone', () => {
     expect(reqs.some((r) => r.updateSheetProperties)).toBe(false)
     const small = gridToSheetRequests(g, { sheetId: 7, rowCount: 50, columnCount: 10 }) as Req[]
