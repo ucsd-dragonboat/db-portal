@@ -4,9 +4,13 @@ import { useActionState, useState } from "react";
 import { addMember, importMembers, setMemberCap, updateMember, type AdminState } from "../actions";
 import type { Profile } from "@/lib/database.types";
 
+/** Latitude / longitude: a plain decimal box — no up/down stepper (a coordinate isn't a
+ * count), still numbers-only and a decimal keypad on phones. */
+const COORD = { type: "text", inputMode: "decimal", pattern: "-?[0-9]*\\.?[0-9]*", title: "A decimal number, e.g. 32.8801" } as const;
+
 const FIELDS: { name: keyof Profile; label: string; type?: string; w?: string }[] = [
   { name: "full_name", label: "Name" }, { name: "email", label: "Email", type: "email" }, { name: "address", label: "Address", w: "w-64" },
-  { name: "lat", label: "Latitude", type: "number" }, { name: "lon", label: "Longitude", type: "number" }, { name: "city", label: "City" }, { name: "zipcode", label: "Zipcode" },
+  { name: "lat", label: "Latitude", type: "coord" }, { name: "lon", label: "Longitude", type: "coord" }, { name: "city", label: "City" }, { name: "zipcode", label: "Zipcode" },
 ];
 
 export function AddMemberForm() {
@@ -24,8 +28,8 @@ function AddInner({ onDone }: { onDone: () => void }) {
         <input name="address" placeholder="Address" className="input col-span-2" />
         <input name="city" placeholder="City" className="input" />
         <input name="zipcode" placeholder="Zipcode" className="input" />
-        <input name="lat" type="number" step="any" placeholder="Latitude" className="input" />
-        <input name="lon" type="number" step="any" placeholder="Longitude" className="input" />
+        <input name="lat" {...COORD} placeholder="Latitude" className="input" />
+        <input name="lon" {...COORD} placeholder="Longitude" className="input" />
         <select name="gender" defaultValue="" className="input"><option value="">Gender</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select>
         <input name="weight_lb" type="number" step="0.1" placeholder="W (lb)" className="input" />
         <input name="car_passengers" type="number" min={0} max={14} placeholder="Passengers they can drive (0 = no car)" className="input col-span-2" />
@@ -79,7 +83,7 @@ export function MemberEditRow({ index, profile: p, role, colSpan, onClose }: { i
           <input type="hidden" name="user_id" value={p.id} />
           {FIELDS.filter((f) => f.name !== "email").map((f) => (
             <label key={f.name} className={f.w ?? "w-28"}><span className="label">{f.label}</span>
-              <input name={f.name} type={f.type ?? "text"} step="any" defaultValue={(p[f.name] as string | number | null) ?? ""} className="input py-1" /></label>
+              <input name={f.name} {...(f.type === "coord" ? COORD : { type: f.type ?? "text" })} defaultValue={(p[f.name] as string | number | null) ?? ""} className="input py-1" /></label>
           ))}
           <label className="w-24"><span className="label">Gender</span>
             <select name="gender" defaultValue={p.gender ?? ""} className="input py-1"><option value="">—</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select></label>
