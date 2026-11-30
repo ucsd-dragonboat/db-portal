@@ -1,12 +1,16 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useState, type ReactNode } from "react";
 import { addMember, importMembers, setMemberCap, updateMember, type AdminState } from "../actions";
 import type { Profile } from "@/lib/database.types";
 
+/** Latitude / longitude: a plain decimal box — no up/down stepper (a coordinate isn't a
+ * count), still numbers-only and a decimal keypad on phones. */
+const COORD = { type: "text", inputMode: "decimal", pattern: "-?[0-9]*\\.?[0-9]*", title: "A decimal number, e.g. 32.8801" } as const;
+
 const FIELDS: { name: keyof Profile; label: string; type?: string; w?: string }[] = [
   { name: "full_name", label: "Name" }, { name: "email", label: "Email", type: "email" }, { name: "address", label: "Address", w: "w-64" },
-  { name: "lat", label: "Latitude", type: "number" }, { name: "lon", label: "Longitude", type: "number" }, { name: "city", label: "City" }, { name: "zipcode", label: "Zipcode" },
+  { name: "lat", label: "Latitude", type: "coord" }, { name: "lon", label: "Longitude", type: "coord" }, { name: "city", label: "City" }, { name: "zipcode", label: "Zipcode" },
 ];
 
 export function AddMemberForm() {
@@ -24,8 +28,8 @@ function AddInner({ onDone }: { onDone: () => void }) {
         <input name="address" placeholder="Address" className="input col-span-2" />
         <input name="city" placeholder="City" className="input" />
         <input name="zipcode" placeholder="Zipcode" className="input" />
-        <input name="lat" type="number" step="any" placeholder="Latitude" className="input" />
-        <input name="lon" type="number" step="any" placeholder="Longitude" className="input" />
+        <input name="lat" {...COORD} placeholder="Latitude" className="input" />
+        <input name="lon" {...COORD} placeholder="Longitude" className="input" />
         <select name="gender" defaultValue="" className="input"><option value="">Gender</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select>
         <input name="weight_lb" type="number" step="0.1" placeholder="W (lb)" className="input" />
         <input name="car_passengers" type="number" min={0} max={14} placeholder="Passengers they can drive (0 = no car)" className="input col-span-2" />
@@ -69,28 +73,45 @@ export function ImportMembersForm() {
   );
 }
 
-/** The roster's ✏️ inline editor (members-sheet.tsx) — a row spanning the table. */
+/** Edit-row cells: square, borderless (the grid lines come from the gap), blue
+ * selection outline like a Google Sheets cell. */
+const CELL = "block h-7 w-full rounded-none border-0 bg-white px-1.5 text-[13px] outline-none focus:shadow-[inset_0_0_0_2px_var(--g-blue)]";
+const HEAD = "flex items-end px-1.5 py-0.5 text-[11px] font-medium";
+
+/** The roster's ✏️ inline editor (members-sheet.tsx) — a row spanning the table, laid
+ * out like a strip of spreadsheet: a header row of field names, one row of cells, no gaps. */
 export function MemberEditRow({ index, profile: p, role, colSpan, onClose }: { index: number; profile: Profile; role: string; colSpan: number; onClose: () => void }) {
+  const id = (name: string) => `edit-${p.id}-${name}`;
+  const cells: { name: string; label: string; width: string; input: ReactNode }[] = [
+    ...FIELDS.filter((f) => f.name !== "email").map((f) => ({
+      name: f.name, label: f.label, width: f.name === "address" ? "16rem" : f.name === "zipcode" ? "5.5rem" : f.name === "lat" || f.name === "lon" ? "7rem" : "9rem",
+      input: <input id={id(f.name)} name={f.name} {...(f.type === "coord" ? COORD : { type: f.type ?? "text" })} defaultValue={(p[f.name] as string | number | null) ?? ""} className={CELL} />,
+    })),
+    { name: "gender", label: "Gender", width: "6rem", input: <select id={id("gender")} name="gender" defaultValue={p.gender ?? ""} className={CELL}><option value="">—</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select> },
+    { name: "weight_lb", label: "W (lb)", width: "4.5rem", input: <input id={id("weight_lb")} name="weight_lb" type="text" inputMode="decimal" pattern="[0-9]*\.?[0-9]*" defaultValue={p.weight_lb ?? ""} className={CELL} /> },
+    { name: "birthday", label: "Birthday", width: "8.5rem", input: <input id={id("birthday")} name="birthday" type="date" min="1900-01-01" defaultValue={p.birthday ?? ""} className={CELL} /> },
+    { name: "car_passengers", label: "Passengers", width: "5.5rem", input: <input id={id("car_passengers")} name="car_passengers" type="text" inputMode="numeric" pattern="[0-9]|1[0-4]" title="0–14" defaultValue={p.car_passengers} className={CELL} /> },
+  ];
   return (
     <tr>
       <td className="gutter">{index}</td>
-      <td colSpan={colSpan} className="!p-2" style={{ background: "var(--g-blue-tint)" }}>
-        <form action={updateMember} onSubmit={onClose} className="flex flex-wrap items-end gap-2 text-xs">
+      <td colSpan={colSpan} className="!p-1.5" style={{ background: "var(--g-blue-tint)" }}>
+        <form action={updateMember} onSubmit={onClose} className="space-y-1.5 text-xs">
           <input type="hidden" name="user_id" value={p.id} />
-          {FIELDS.filter((f) => f.name !== "email").map((f) => (
-            <label key={f.name} className={f.w ?? "w-28"}><span className="label">{f.label}</span>
-              <input name={f.name} type={f.type ?? "text"} step="any" defaultValue={(p[f.name] as string | number | null) ?? ""} className="input py-1" /></label>
-          ))}
-          <label className="w-24"><span className="label">Gender</span>
-            <select name="gender" defaultValue={p.gender ?? ""} className="input py-1"><option value="">—</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select></label>
-          <label className="w-20"><span className="label">W (lb)</span><input name="weight_lb" type="number" step="0.1" defaultValue={p.weight_lb ?? ""} className="input py-1" /></label>
-          <label className="w-36"><span className="label">Birthday</span>
-            <input type="hidden" name="birthday_was" value={p.birthday ?? ""} />
-            <input name="birthday" type="date" min="1900-01-01" defaultValue={p.birthday ?? ""} className="input py-1" /></label>
-          <label className="w-24"><span className="label">Passengers</span><input name="car_passengers" type="number" min={0} max={14} defaultValue={p.car_passengers} className="input py-1" /></label>
-          <span className="w-full text-[11px]" style={{ color: "var(--g-grey-600)" }}>{p.email} · role: {role}</span>
-          <button className="btn-primary py-1">Save</button>
-          <button type="button" onClick={onClose} className="btn-text py-1">Cancel</button>
+          <input type="hidden" name="birthday_was" value={p.birthday ?? ""} />
+          <div className="overflow-x-auto">
+            <div className="inline-grid grid-flow-col grid-rows-[auto_auto] gap-px border" style={{ gridTemplateColumns: cells.map((c) => c.width).join(" "), background: "var(--g-grey-300)", borderColor: "var(--g-grey-300)" }}>
+              {cells.flatMap((c) => [
+                <label key={`${c.name}-h`} htmlFor={id(c.name)} className={HEAD} style={{ background: "#f8f9fa", color: "var(--g-grey-600)" }}>{c.label}</label>,
+                <div key={c.name}>{c.input}</div>,
+              ])}
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button className="btn-primary py-1">Save</button>
+            <button type="button" onClick={onClose} className="btn-text py-1">Cancel</button>
+            <span className="text-[11px]" style={{ color: "var(--g-grey-600)" }}>{p.email} · role: {role}</span>
+          </div>
         </form>
       </td>
     </tr>
