@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { EDITABLE, isEditKey, parseCell, type CellStored } from "@/lib/roster-cells";
+import { isStatKey, parseStat, STAT_FIELDS, type StatKey } from "@/lib/stat-cells";
+import { computeDriverStats } from "@db/carpool";
 import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/session";
@@ -430,28 +432,50 @@ export async function setMemberCap(_: AdminState, fd: FormData): Promise<AdminSt
   return { ok: true };
 }
 
-/** Statistics page: manual delta added on top of the RSVP-derived attendance count. */
-/** Statistics page cells: the admin types the total they want shown; what's stored is the
- * difference from the computed count, so later carpools/RSVPs keep adding to it. */
-const STAT_FIELDS = {
-  attendance: { column: "attendance_adjustment", whole: true, migration: "0025_carpool_trips.sql" },
-  drives: { column: "drives_adjustment", whole: true, migration: "0043_driving_adjustments.sql" },
-  miles: { column: "miles_adjustment", whole: false, migration: "0043_driving_adjustments.sql" },
-  minutes: { column: "minutes_adjustment", whole: true, migration: "0043_driving_adjustments.sql" },
-} as const;
-
-export async function setAttendanceAdjustment(_: AdminState, fd: FormData): Promise<AdminState> {
-  await requireAdmin();
+/** Statistics page cells: the totals an admin typed. What's stored is the difference from
+ * the computed total, recomputed here (not trusted from the page), so later carpools and
+ * RSVPs keep adding to it. */
+export async function updateStatCells(changes: { userId: string; key: string; value: string }[]): Promise<{ ok: true; errors: string[] } | { error: string }> {
+  const { org } = await requireAdmin();
+  if (!Array.isArray(changes) || changes.length > 2000) return { error: "Too many cells at once." };
   const supabase = await createClient();
-  const f = STAT_FIELDS[String(fd.get("field") ?? "attendance") as keyof typeof STAT_FIELDS];
-  if (!f) return { error: "Unknown statistic" };
-  const raw = String(fd.get("value") ?? "").trim();
-  const value = Number(raw), computed = Number(fd.get("computed") ?? 0);
-  if (!raw || !Number.isFinite(value) || value < 0 || (f.whole && !Number.isInteger(value))) return { error: f.whole ? "Must be a whole number" : "Must be a number" };
-  // Miles/minutes columns are numeric, so the unrounded difference makes the shown total exactly what was typed.
-  const { error } = await supabase.from("profiles").update({ [f.column]: value - computed } as Partial<Pick<Profile, typeof f.column>>).eq("id", String(fd.get("user_id")));
-  if (error) return { error: error.message.includes(f.column) ? `Run migration ${f.migration} first` : error.message };
-  expireUser(String(fd.get("user_id")));
+  const ids = [...new Set(changes.map((c) => String(c?.userId)))];
+  const [{ data: mem }, { data: trips }, { data: counts }] = await Promise.all([
+    supabase.from("memberships").select("user_id").eq("org_id", org.id).in("user_id", ids),
+    supabase.from("carpool_trips").select("driver_id, passenger_ids, distance_km, duration_min").eq("org_id", org.id).in("driver_id", ids),
+    supabase.rpc("attendance_counts", { org: org.id }),
+  ]);
+  const onTeam = new Set((mem ?? []).map((m) => m.user_id));
+  const driven = computeDriverStats((trips ?? []).map((t) => ({ driverId: t.driver_id, passengerIds: t.passenger_ids, distanceKm: Number(t.distance_km), durationMin: Number(t.duration_min) })));
+  const attended = new Map((counts ?? []).map((r) => [r.user_id, Number(r.n)]));
+  const computed = (id: string, key: StatKey) =>
+    key === "attendance" ? attended.get(id) ?? 0 : key === "drives" ? driven[id]?.timesDriven ?? 0 : key === "distance" ? driven[id]?.milesDriven ?? 0 : driven[id]?.minutesDriven ?? 0;
+  const errors: string[] = [];
+  const byUser = new Map<string, Record<string, number>>();
+  for (const c of changes) {
+    if (!onTeam.has(c.userId) || !isStatKey(c.key)) continue;
+    const r = parseStat(c.key, String(c.value ?? ""));
+    if ("error" in r) { errors.push(r.error); continue; }
+    // Distance/minutes columns are numeric, so the unrounded difference makes the shown total exactly what was typed.
+    byUser.set(c.userId, { ...byUser.get(c.userId), [STAT_FIELDS[c.key].column]: r.value - computed(c.userId, c.key) });
+  }
+  const results = await Promise.all([...byUser].map(([id, patch]) => supabase.from("profiles").update(patch as Partial<Profile>).eq("id", id)));
+  for (const r of results) if (r.error) errors.push(r.error.message);
+  for (const id of byUser.keys()) expireUser(id);
+  revalidatePath("/statistics");
+  return { ok: true, errors: [...new Set(errors)] };
+}
+
+/** Statistics → Driver Statistics: the gas fund split between drivers. Blank clears it. */
+export async function setGasFund(raw: string): Promise<{ ok: true } | { error: string }> {
+  const { org } = await requireAdmin();
+  const t = String(raw ?? "").trim().replace(/[$,\s]/g, "");
+  const value = t ? Number(t) : null;
+  if (value !== null && (!Number.isFinite(value) || value < 0 || value > 1e7)) return { error: "The gas fund must be a dollar amount." };
+  const supabase = await createClient();
+  const { error } = await supabase.from("organizations").update({ gas_fund: value === null ? null : Math.round(value * 100) / 100 }).eq("id", org.id);
+  if (error) return { error: error.message.includes("gas_fund") ? "Run migration 0045_gas_fund.sql first" : error.message };
+  expireOrg(org.id);
   revalidatePath("/statistics");
   return { ok: true };
 }
