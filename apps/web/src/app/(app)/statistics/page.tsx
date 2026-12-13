@@ -57,7 +57,8 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
       id, name: p.full_name || p.email, isSelf: id === userId,
       attendance: (attendanceYes[id] ?? 0) + p.attendance_adjustment,
       drives: (d?.timesDriven ?? 0) + (p.drives_adjustment ?? 0),
-      miles: Math.round(((d?.milesDriven ?? 0) + Number(p.miles_adjustment ?? 0)) * 10) / 10,
+      // In km: carpool_trips.distance_km (stats.ts calls it milesDriven) + the correction.
+      km: Math.round(((d?.milesDriven ?? 0) + Number(p.miles_adjustment ?? 0)) * 1000) / 1000,
       minutes: Math.round((d?.minutesDriven ?? 0) + Number(p.minutes_adjustment ?? 0)),
       breakdown: drivesBreakdown(id, p.drives_adjustment ?? 0),
     };
@@ -65,8 +66,8 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
   const names = Object.fromEntries(roster.map((m) => [m.user_id, m.profile.full_name || m.profile.email]));
 
   const about: Record<StatTab, string> = {
-    general: "Attendance and driving totals for the whole team. Miles/minutes only count carpools published after this page shipped.",
-    drivers: "Everyone who has driven. The grey amounts are each driver’s estimated share of the gas fund — their part of the team’s times drove, and of its miles drove.",
+    general: "Attendance and driving totals for the whole team. Distance/minutes only count carpools published after this page shipped.",
+    drivers: "Everyone who has driven. The grey amounts are each driver’s estimated share of the gas fund — their part of the team’s times drove, and of its distance drove.",
     social: "Who has ridden in the same car, and how often.",
   };
 
@@ -81,7 +82,7 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
       <StatTabs active={tab} />
 
       {tab === "general" && <GeneralSheet rows={rows} orgId={org.id} isAdmin={isAdmin} />}
-      {tab === "drivers" && <DriverSheet rows={rows.filter((r) => r.drives > 0 || r.miles > 0)} orgId={org.id} isAdmin={isAdmin} fund={org.gas_fund ?? null} />}
+      {tab === "drivers" && <DriverSheet rows={rows.filter((r) => r.drives > 0 || r.km > 0)} orgId={org.id} isAdmin={isAdmin} fund={org.gas_fund ?? null} />}
       {tab === "social" && <PairsView pairs={computePairStats(carpoolTrips)} names={names} />}
     </div>
   );
