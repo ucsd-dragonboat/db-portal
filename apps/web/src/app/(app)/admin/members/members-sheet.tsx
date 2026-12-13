@@ -3,9 +3,13 @@
 // The Members roster as a Google Sheets–style table: every header has a ▾ menu with
 // Edit column type (display format), Sort, Filter, Group by and Hide; a toolbar has
 // search, active-view chips, Reset and Export CSV. The view is remembered per admin in
-// this browser. Logic lives in lib/sheet-view.ts; editing a row works as before.
+// this browser. Logic lives in lib/sheet-view.ts.
+// Cells work like a sheet too: click / shift-click / drag to select, arrows and Tab to
+// move, double-click, Enter or just type to edit (Enter/Tab saves, Esc cancels), Delete
+// clears, and ⌘/Ctrl C, X, V, Z, Y (or ⇧Z) copy, cut, paste, undo and redo — pasting a
+// block from Google Sheets fills the cells it lands on. Each change saves straight away.
 
-import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent as RClipboardEvent, type KeyboardEvent as RKeyboardEvent, type MouseEvent as RMouseEvent, type ReactNode } from "react";
 import Icon, { type IconName } from "@/components/icon";
 import ConfirmForm from "@/components/confirm-form";
 import { fmtBirthday } from "@/lib/birthday";
@@ -14,8 +18,8 @@ import {
   applyView, cellText, distinctValues, EMPTY_VIEW, formatValue, sanitizeView, toCsv,
   type CellValue, type Condition, type Filter, type SheetColumn, type ViewState,
 } from "@/lib/sheet-view";
-import { removeMember, removePending, setMemberRole } from "../actions";
-import { MemberEditRow } from "./forms";
+import { removeMember, removePending, setMemberRole, updateMemberCells } from "../actions";
+import { EDITABLE, isEditKey, parseCell, rawCell, type CellStored, type EditField, type EditKey } from "@/lib/roster-cells";
 
 export type RosterRow = {
   kind: "member" | "pending";
@@ -96,6 +100,13 @@ function writeView(key: string, v: ViewState) {
 
 // ---------- the table ----------
 type MenuState = { key: string; x: number; y: number; panel: "menu" | "filter"; sub?: "type" | "sort" } | null;
+type Pos = { r: number; c: number };
+/** One saved cell, as text, so undo / redo can put either side back. */
+type Change = { userId: string; key: EditKey; before: string; after: string };
+type Overlay = Record<string, Partial<Record<EditField, CellStored>>>;
+const stored = (r: RosterRow, key: EditKey) => (r as unknown as Record<EditField, CellStored>)[EDITABLE[key]];
+/** Clipboard text → rows of cells (Google Sheets copies tab-separated lines). */
+const parseClip = (t: string) => t.replace(/\r?\n$/, "").split(/\r?\n/).map((l) => l.split("\t"));
 
 export default function MembersSheet({ rows, orgId }: { rows: RosterRow[]; orgId: string }) {
   const storageKey = `members-view:${orgId}`;
@@ -108,11 +119,14 @@ export default function MembersSheet({ rows, orgId }: { rows: RosterRow[]; orgId
   const setView = (v: ViewState) => writeView(storageKey, v);
   const [menu, setMenu] = useState<MenuState>(null);
   const [hiddenOpen, setHiddenOpen] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null);
+
+  // Saved-but-not-yet-reloaded cell values, shown over the server's rows.
+  const [overlay, setOverlay] = useState<Overlay>({});
+  const live = useMemo(() => rows.map((r): RosterRow => (overlay[r.id] ? ({ ...r, ...overlay[r.id] } as RosterRow) : r)), [rows, overlay]);
 
   const cols = ROSTER_COLUMNS;
   const visible = cols.filter((c) => !view.hidden.includes(c.key));
-  const groups = useMemo(() => applyView(rows, cols, view), [rows, cols, view]);
+  const groups = useMemo(() => applyView(live, cols, view), [live, cols, view]);
   const shown = groups.reduce((n, g) => n + g.count, 0);
   const update = (patch: Partial<ViewState>) => setView({ ...view, ...patch });
   const col = (key: string) => cols.find((c) => c.key === key)!;
@@ -124,41 +138,219 @@ export default function MembersSheet({ rows, orgId }: { rows: RosterRow[]; orgId
   };
 
   const exportCsv = () => {
-    const url = URL.createObjectURL(new Blob([toCsv(cols, rows, view)], { type: "text/csv" }));
+    const url = URL.createObjectURL(new Blob([toCsv(cols, live, view)], { type: "text/csv" }));
     const a = Object.assign(document.createElement("a"), { href: url, download: "members.csv" });
     a.click(); URL.revokeObjectURL(url);
   };
 
-  const cell = (c: SheetColumn<RosterRow>, r: RosterRow) => {
-    const text = cellText(c, r, view);
-    if (c.key === "name") return <td key={c.key} className="font-medium whitespace-nowrap">{text || "—"}{r.isSelf && " (you)"}</td>;
-    if (c.key === "address") return <td key={c.key} className="max-w-[220px]">{text || "—"}</td>;
-    if (c.key === "passengers" && (view.formats.passengers ?? "num") === "num")
-      return <td key={c.key}>{r.car_passengers > 0 ? <><Icon name="car" /> {r.car_passengers}</> : "0"}</td>;
-    if (c.key === "role") {
-      if (r.kind === "pending") return <td key={c.key}><span className="chip !py-0 text-[10px]" style={{ background: "#fef3c7", borderColor: "transparent", color: "#92400e" }}>pending sign-up</span></td>;
-      if (r.isSelf) return <td key={c.key}><span style={{ color: "var(--g-grey-600)" }}>{r.role} (you)</span></td>;
-      return (
-        <td key={c.key}>
-          <form action={setMemberRole} className="flex items-center gap-1">
-            <input type="hidden" name="user_id" value={r.id} />
-            <select name="role" defaultValue={r.role} className="input py-0.5 text-xs w-auto"><option value="member">member</option><option value="admin">admin</option></select>
-            <button className="btn-text py-0.5 text-xs">Set</button>
-          </form>
-        </td>
-      );
+  // ---------- cells: select, edit, clipboard, undo ----------
+  const flat = groups.flatMap((g) => (view.group && view.collapsed.includes(g.key) ? [] : g.rows));
+  const byId = useMemo(() => new Map(live.map((r) => [r.id, r])), [live]);
+  const [sel, setSel] = useState<{ a: Pos; f: Pos } | null>(null);
+  type Editing = Pos & { text: string; typed: boolean };
+  const [edit, setEditState] = useState<Editing | null>(null);
+  // Mirrors `edit` for handlers that run after a re-render was queued (Enter then blur).
+  const editRef = useRef<Editing | null>(null);
+  const setEdit = (v: Editing | null) => { editRef.current = v; setEditState(v); };
+  const [status, setStatus] = useState<{ saving: number; msg?: string; bad?: boolean }>({ saving: 0 });
+  const undoStack = useRef<Change[][]>([]);
+  const redoStack = useRef<Change[][]>([]);
+  const sink = useRef<HTMLTextAreaElement>(null);
+  const dragging = useRef(false);
+  const focusSink = () => sink.current?.focus({ preventScroll: true });
+  useEffect(() => { const up = () => { dragging.current = false; }; document.addEventListener("mouseup", up); return () => document.removeEventListener("mouseup", up); }, []);
+  useEffect(() => {
+    if (sel) document.querySelector(`[data-cell="${sel.f.r}:${sel.f.c}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [sel]);
+
+  const rng = sel && { r0: Math.min(sel.a.r, sel.f.r), r1: Math.max(sel.a.r, sel.f.r), c0: Math.min(sel.a.c, sel.f.c), c1: Math.max(sel.a.c, sel.f.c) };
+  const canEdit = (r: RosterRow | undefined, key: string): key is EditKey => !!r && r.kind === "member" && isEditKey(key);
+  /** The text a cell copies / starts editing with: editable cells as typed, others as shown. */
+  const rawOf = (r: RosterRow, key: string) => (canEdit(r, key) ? rawCell(key, stored(r, key)) : cellText(col(key), r, view));
+
+  /** Store typed / pasted / cleared text in cells. `record`: an undo step (undo and redo pass false). */
+  const apply = (cells: { userId: string; key: EditKey; text: string }[], record = true): Change[] => {
+    const next: Overlay = { ...overlay };
+    const list: Change[] = [];
+    const errors: string[] = [];
+    for (const { userId, key, text } of cells) {
+      const r = byId.get(userId);
+      if (!canEdit(r, key)) continue;
+      const p = parseCell(key, text);
+      if ("error" in p) { errors.push(p.error); continue; }
+      const before = rawCell(key, next[userId]?.[EDITABLE[key]] !== undefined ? next[userId][EDITABLE[key]]! : stored(r!, key));
+      const after = rawCell(key, p.value);
+      if (before === after) continue;
+      next[userId] = { ...next[userId], [EDITABLE[key]]: p.value };
+      list.push({ userId, key, before, after });
     }
-    return <td key={c.key} className={c.type === "date" ? "whitespace-nowrap" : undefined}>{text || "—"}</td>;
+    if (errors.length) setStatus((st) => ({ ...st, msg: errors[0], bad: true }));
+    if (!list.length) return list;
+    setOverlay(next);
+    if (record) { undoStack.current.push(list); redoStack.current = []; }
+    setStatus((st) => ({ saving: st.saving + 1, msg: errors[0], bad: !!errors.length }));
+    const revert = () => setOverlay((o) => {
+      const out = { ...o };
+      for (const c of list) {
+        const p = parseCell(c.key, c.before);
+        if (!("error" in p)) out[c.userId] = { ...out[c.userId], [EDITABLE[c.key]]: p.value };
+      }
+      return out;
+    });
+    updateMemberCells(list.map((c) => ({ userId: c.userId, key: c.key, value: c.after }))).then((res) => {
+      if ("error" in res) revert();
+      const msg = "error" in res ? res.error : res.errors[0];
+      setStatus((st) => ({ saving: st.saving - 1, msg: msg ?? (st.bad ? st.msg : st.saving > 1 ? undefined : "All changes saved"), bad: !!msg || (st.bad && !!st.msg) }));
+    }, () => { revert(); setStatus((st) => ({ saving: st.saving - 1, msg: "Couldn’t save — check your connection and try again.", bad: true })); });
+    return list;
+  };
+  const undo = () => { const step = undoStack.current.pop(); if (step) { apply(step.map((c) => ({ userId: c.userId, key: c.key, text: c.before })), false); redoStack.current.push(step); } };
+  const redo = () => { const step = redoStack.current.pop(); if (step) { apply(step.map((c) => ({ userId: c.userId, key: c.key, text: c.after })), false); undoStack.current.push(step); } };
+
+  const cellsIn = (r: { r0: number; r1: number; c0: number; c1: number }) => {
+    const out: { row: RosterRow; key: string }[][] = [];
+    for (let i = r.r0; i <= r.r1; i++) { const row = flat[i]; if (row) out.push(visible.slice(r.c0, r.c1 + 1).map((c) => ({ row, key: c.key }))); }
+    return out;
+  };
+  const clear = () => {
+    if (!rng) return;
+    const cells = cellsIn(rng).flat().filter((x) => canEdit(x.row, x.key));
+    if (!cells.length && rng) setStatus((st) => ({ ...st, msg: "Those cells can’t be edited here.", bad: true }));
+    apply(cells.map((x) => ({ userId: x.row.id, key: x.key as EditKey, text: "" })));
+  };
+  const startEdit = (p: Pos, text?: string) => {
+    const r = flat[p.r], key = visible[p.c]?.key;
+    if (!r || !key) return;
+    if (!canEdit(r, key)) {
+      setStatus((st) => ({ ...st, msg: r.kind === "pending" ? "Pending sign-ups can be edited once they join." : key === "email" ? "Email is their login — it can’t be changed here." : "Change the role with its menu.", bad: true }));
+      return;
+    }
+    setSel({ a: p, f: p });
+    setEdit({ ...p, text: text ?? rawOf(r, key), typed: text !== undefined });
+  };
+  /** Leave edit mode: save (unless cancelled), then move like Sheets. `refocus` false when
+   * focus went somewhere else on the page (clicking the search box mustn't be undone). */
+  const finish = (save: boolean, move?: Pos, refocus = true) => {
+    const e = editRef.current;
+    if (!e) return;
+    setEdit(null);
+    const r = flat[e.r], key = visible[e.c]?.key;
+    if (save && r && key && canEdit(r, key)) apply([{ userId: r.id, key, text: e.text }]);
+    if (move) { const p = clamp({ r: e.r + move.r, c: e.c + move.c }); setSel({ a: p, f: p }); }
+    if (refocus) focusSink();
+  };
+  const clamp = (p: Pos): Pos => ({ r: Math.max(0, Math.min(flat.length - 1, p.r)), c: Math.max(0, Math.min(visible.length - 1, p.c)) });
+
+  const onSinkKey = (e: RKeyboardEvent) => {
+    if (!sel) return;
+    const k = e.key, mod = e.metaKey || e.ctrlKey;
+    if (mod && k.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+    if (mod && k.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
+    if (mod && k.toLowerCase() === "a") { e.preventDefault(); setSel({ a: { r: 0, c: 0 }, f: clamp({ r: flat.length - 1, c: visible.length - 1 }) }); return; }
+    if (mod || e.altKey) return; // copy / cut / paste arrive as their own events
+    const step: Record<string, Pos> = { ArrowUp: { r: -1, c: 0 }, ArrowDown: { r: 1, c: 0 }, ArrowLeft: { r: 0, c: -1 }, ArrowRight: { r: 0, c: 1 } };
+    if (step[k]) {
+      e.preventDefault();
+      const f = clamp({ r: sel.f.r + step[k].r, c: sel.f.c + step[k].c });
+      setSel(e.shiftKey ? { a: sel.a, f } : { a: f, f });
+    } else if (k === "Tab") {
+      e.preventDefault();
+      const f = clamp({ r: sel.f.r, c: sel.f.c + (e.shiftKey ? -1 : 1) });
+      setSel({ a: f, f });
+    } else if (k === "Enter" || k === "F2") { e.preventDefault(); startEdit(sel.f); }
+    else if (k === "Delete" || k === "Backspace") { e.preventDefault(); clear(); }
+    else if (k === "Escape") setSel(null);
+    else if (k.length === 1) { e.preventDefault(); startEdit(sel.f, k); }
+  };
+  const onCopy = (e: RClipboardEvent, cut = false) => {
+    if (!rng) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", cellsIn(rng).map((row) => row.map((x) => rawOf(x.row, x.key).replace(/[\t\n]/g, " ")).join("\t")).join("\n"));
+    if (cut) clear();
+  };
+  const onPaste = (e: RClipboardEvent) => {
+    if (!sel || !rng) return;
+    e.preventDefault();
+    const grid = parseClip(e.clipboardData.getData("text/plain"));
+    if (!grid.length) return;
+    // One value into a bigger selection fills it (like Sheets); otherwise the block lands at the top-left.
+    const single = grid.length === 1 && grid[0].length === 1;
+    const area = single ? rng : clampArea({ r0: rng.r0, c0: rng.c0, r1: rng.r0 + grid.length - 1, c1: rng.c0 + Math.max(...grid.map((g) => g.length)) - 1 });
+    const cells = cellsIn(area).flatMap((row, i) => row.map((x, j) => ({ ...x, text: single ? grid[0][0] : grid[i]?.[j] })))
+      .filter((x): x is { row: RosterRow; key: EditKey; text: string } => x.text !== undefined && canEdit(x.row, x.key));
+    apply(cells.map((x) => ({ userId: x.row.id, key: x.key, text: x.text })));
+    setSel({ a: { r: area.r0, c: area.c0 }, f: { r: area.r1, c: area.c1 } });
+  };
+  const clampArea = (a: { r0: number; r1: number; c0: number; c1: number }) => ({ ...a, r1: Math.min(a.r1, flat.length - 1), c1: Math.min(a.c1, visible.length - 1) });
+
+  const onCellDown = (e: RMouseEvent, p: Pos) => {
+    if (e.button !== 0 || (e.target as Element).closest("button, select, input, a, form")) return;
+    if (edit && edit.r === p.r && edit.c === p.c) return;
+    e.preventDefault();
+    if (edit) finish(true);
+    setSel(e.shiftKey && sel ? { a: sel.a, f: p } : { a: p, f: p });
+    dragging.current = true;
+    focusSink();
+  };
+
+  const content = (c: SheetColumn<RosterRow>, r: RosterRow): { node: ReactNode; className?: string } => {
+    const text = cellText(c, r, view);
+    if (c.key === "name") return { node: <>{text || "—"}{r.isSelf && " (you)"}</>, className: "font-medium whitespace-nowrap" };
+    if (c.key === "address") return { node: text || "—", className: "max-w-[220px]" };
+    if (c.key === "passengers" && (view.formats.passengers ?? "num") === "num")
+      return { node: r.car_passengers > 0 ? <><Icon name="car" /> {r.car_passengers}</> : "0" };
+    if (c.key === "role") {
+      if (r.kind === "pending") return { node: <span className="chip !py-0 text-[10px]" style={{ background: "#fef3c7", borderColor: "transparent", color: "#92400e" }}>pending sign-up</span> };
+      if (r.isSelf) return { node: <span style={{ color: "var(--g-grey-600)" }}>{r.role} (you)</span> };
+      return { node: (
+        <form action={setMemberRole} className="flex items-center gap-1">
+          <input type="hidden" name="user_id" value={r.id} />
+          <select name="role" defaultValue={r.role} className="input py-0.5 text-xs w-auto"><option value="member">member</option><option value="admin">admin</option></select>
+          <button className="btn-text py-0.5 text-xs">Set</button>
+        </form>
+      ) };
+    }
+    return { node: text || "—", className: c.type === "date" ? "whitespace-nowrap" : undefined };
+  };
+
+  const cell = (c: SheetColumn<RosterRow>, r: RosterRow, ri: number, ci: number) => {
+    const { node, className } = content(c, r);
+    const selected = !!rng && ri >= rng.r0 && ri <= rng.r1 && ci >= rng.c0 && ci <= rng.c1;
+    const current = sel?.f.r === ri && sel.f.c === ci;
+    const editing = edit?.r === ri && edit.c === ci;
+    return (
+      <td key={c.key} data-cell={`${ri}:${ci}`}
+        className={[className, "sheet-cell", selected && "cell-sel", current && "cell-cur", editing && "relative"].filter(Boolean).join(" ")}
+        onMouseDown={(e) => onCellDown(e, { r: ri, c: ci })}
+        onMouseEnter={() => { if (dragging.current && sel) setSel({ a: sel.a, f: { r: ri, c: ci } }); }}
+        onDoubleClick={() => startEdit({ r: ri, c: ci })}>
+        {node}
+        {editing && (
+          <input autoFocus value={edit.text} aria-label={`Edit ${c.label}`} className="cell-edit" style={{ width: `max(100%, ${edit.text.length + 3}ch)` }}
+            onChange={(e) => setEdit({ ...edit, text: e.target.value })}
+            onBlur={() => finish(true, undefined, false)}
+            onKeyDown={(e) => {
+              const k = e.key;
+              if (k === "Enter") { e.preventDefault(); finish(true, { r: e.shiftKey ? -1 : 1, c: 0 }); }
+              else if (k === "Tab") { e.preventDefault(); finish(true, { r: 0, c: e.shiftKey ? -1 : 1 }); }
+              else if (k === "Escape") { e.preventDefault(); finish(false, { r: 0, c: 0 }); }
+              // Started by typing: the arrows save and move, like Sheets. Started by
+              // double-click / Enter they move the caret.
+              else if (edit.typed && k.startsWith("Arrow")) {
+                e.preventDefault();
+                finish(true, { ArrowUp: { r: -1, c: 0 }, ArrowDown: { r: 1, c: 0 }, ArrowLeft: { r: 0, c: -1 }, ArrowRight: { r: 0, c: 1 } }[k]);
+              }
+            }} />
+        )}
+      </td>
+    );
   };
 
   const actions = (r: RosterRow) => (
     <td className="whitespace-nowrap">
       {r.kind === "pending"
         ? <ConfirmForm action={removePending} message={`Remove pending member ${r.email}?`}><input type="hidden" name="email" value={r.email} /><button className="btn-danger-text py-0.5 text-xs">Remove</button></ConfirmForm>
-        : <>
-            <button type="button" onClick={() => setEditing(r.id)} className="btn-text py-0.5 text-xs" title="Edit"><Icon name="pen" /></button>
-            {!r.isSelf && <ConfirmForm action={removeMember} message={`Remove ${r.full_name || r.email} from the team?`}><input type="hidden" name="user_id" value={r.id} /><button className="btn-danger-text py-0.5 text-xs">Remove</button></ConfirmForm>}
-          </>}
+        : !r.isSelf && <ConfirmForm action={removeMember} message={`Remove ${r.full_name || r.email} from the team?`}><input type="hidden" name="user_id" value={r.id} /><button className="btn-danger-text py-0.5 text-xs">Remove</button></ConfirmForm>}
     </td>
   );
 
@@ -174,7 +366,13 @@ export default function MembersSheet({ rows, orgId }: { rows: RosterRow[]; orgId
     <div className="sheet-wrap">
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-xs" style={{ borderColor: "var(--g-grey-300)", background: "var(--g-green-soft)", color: "var(--g-green)" }}>
         <span className="font-medium"><Icon name="table" /> Roster</span>
-        <span style={{ color: "var(--g-grey-600)" }}>· {shown === rows.length ? `${rows.length} rows` : `${shown} of ${rows.length} rows`} · click <Icon name="pen" /> to edit, ▾ on a header for sort / filter / group</span>
+        <span style={{ color: "var(--g-grey-600)" }}>· {shown === rows.length ? `${rows.length} rows` : `${shown} of ${rows.length} rows`} · double-click a cell to edit · ▾ on a header for sort / filter / group</span>
+        {(status.saving > 0 || status.msg) && (
+          <span role="status" style={{ color: status.bad ? "var(--g-red)" : "var(--g-grey-600)" }}>
+            {status.saving > 0 ? "Saving…" : ""}{status.saving > 0 && status.msg ? " · " : ""}{status.msg}
+            {status.msg && <button type="button" className="ml-1" onClick={() => setStatus((st) => ({ ...st, msg: undefined, bad: false }))} aria-label="Dismiss"><Icon name="x" /></button>}
+          </span>
+        )}
         <span className="flex-1" />
         <label className="flex items-center gap-1 rounded border bg-white px-2 py-0.5" style={{ borderColor: "var(--g-grey-300)", color: "var(--g-grey-600)" }}>
           <Icon name="search" />
@@ -203,6 +401,11 @@ export default function MembersSheet({ rows, orgId }: { rows: RosterRow[]; orgId
         </div>
       )}
 
+      {/* Where the keyboard goes while a cell is selected: arrows, typing, and real
+          copy / cut / paste events (which only fire reliably on an editable element). */}
+      <textarea ref={sink} aria-label="Roster cells — arrows move, Enter edits, Ctrl/⌘ C X V Z copy, cut, paste, undo" readOnly={false} value="" onChange={() => {}}
+        onKeyDown={onSinkKey} onCopy={(e) => onCopy(e)} onCut={(e) => onCopy(e, true)} onPaste={onPaste}
+        className="pointer-events-none fixed left-0 top-0 h-px w-px opacity-0" tabIndex={-1} />
       <table className="gsheet">
         <thead>
           <tr><th className="gutter" />{Array.from({ length: visible.length + 1 }, (_, i) => <th key={i} className="gutter">{String.fromCharCode(65 + i)}</th>)}</tr>
@@ -251,12 +454,11 @@ export default function MembersSheet({ rows, orgId }: { rows: RosterRow[]; orgId
                 </tr>
               )}
               {!collapsed && g.rows.map((r) => {
-                n++;
-                if (editing === r.id && r.profile) return <MemberEditRow key={r.id} index={n} profile={r.profile} role={r.role} colSpan={visible.length + 1} onClose={() => setEditing(null)} />;
+                const ri = n++;
                 return (
                   <tr key={r.id} className={r.kind === "pending" ? "pending" : undefined} style={r.kind === "pending" ? { color: "var(--g-grey-600)" } : undefined}>
                     <td className="gutter">{n}</td>
-                    {visible.map((c) => cell(c, r))}
+                    {visible.map((c, ci) => cell(c, r, ri, ci))}
                     {actions(r)}
                   </tr>
                 );
@@ -301,7 +503,7 @@ function usePopup(onClose: () => void) {
     return () => { document.removeEventListener("mousedown", down); document.removeEventListener("keydown", key); window.removeEventListener("resize", away); window.removeEventListener("scroll", away, true); };
   }, [onClose]);
   useEffect(() => { ref.current?.querySelector<HTMLElement>("[role=menuitem]:not([disabled]), input, select")?.focus(); }, []);
-  const onKeyDown = (e: React.KeyboardEvent) => {
+  const onKeyDown = (e: RKeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     const items = [...(ref.current?.querySelectorAll<HTMLElement>("[role=menuitem]:not([disabled])") ?? [])];
     if (!items.length) return;

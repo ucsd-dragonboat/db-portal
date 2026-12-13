@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { EDITABLE, isEditKey, parseCell, type CellStored } from "@/lib/roster-cells";
 import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/session";
@@ -11,7 +12,6 @@ import { disconnectGoogle } from "@/lib/google-sheets";
 import { createTeamCalendar, disconnectTeamCalendar, linkExistingCalendar, removeEventFromGoogle, syncBirthdaysToGoogle, syncEventToGoogle, syncTeamCalendarNow } from "@/lib/google-calendar";
 import { notifyEventPosted } from "@/lib/notifications";
 import { syncSheetsForMember } from "@/lib/sheet-sync";
-import { parseBirthday } from "@/lib/birthday";
 import type { Profile } from "@/lib/database.types";
 
 export type AdminState = { error?: string; ok?: boolean };
@@ -385,23 +385,35 @@ export async function importMembers(_: AdminState, fd: FormData): Promise<AdminS
   return { ok: true, summary: `${linked} linked to existing accounts, ${pending} added as pending${skipped ? `, ${skipped} skipped (no email)` : ""}${errors.length ? `. Errors: ${errors.join("; ")}` : ""}` };
 }
 
-export async function updateMember(fd: FormData) {
+/** Members roster cells typed / pasted / cleared / undone in the sheet (members-sheet.tsx).
+ * Every value is re-checked here; only people on this team are touched. A batch is all
+ * or nothing per person: one bad cell skips just that cell and is reported back. */
+export async function updateMemberCells(changes: { userId: string; key: string; value: string }[]): Promise<{ ok: true; errors: string[] } | { error: string }> {
   const { org } = await requireAdmin();
+  if (!Array.isArray(changes) || changes.length > 2000) return { error: "Too many cells at once." };
   const supabase = await createClient();
-  const g = str(fd.get("gender"));
-  // Blank clears the birthday; anything that isn't a real past date leaves it as it was.
-  const bdRaw = String(fd.get("birthday") ?? "").trim();
-  const birthday = bdRaw ? parseBirthday(bdRaw) : null;
-  const bdChanged = (!bdRaw || !!birthday) && (birthday ?? "") !== String(fd.get("birthday_was") ?? "");
-  await supabase.from("profiles").update({
-    full_name: String(fd.get("full_name") ?? "").trim(), address: str(fd.get("address")), city: str(fd.get("city")), zipcode: str(fd.get("zipcode")),
-    lat: optNum(fd.get("lat")), lon: optNum(fd.get("lon")), car_passengers: optNum(fd.get("car_passengers")) ?? 0, gender: (g as "male" | "female" | "other" | null), weight_lb: optNum(fd.get("weight_lb")),
-    ...(bdChanged ? { birthday } : {}),
-  }).eq("id", String(fd.get("user_id")));
-  expireUser(String(fd.get("user_id")));
-  if (bdChanged) after(() => syncBirthdaysToGoogle(org.id)); // keep the team Google Calendar's birthdays right
-  after(() => syncSheetsForMember(String(fd.get("user_id"))));
+  const ids = [...new Set(changes.map((c) => String(c?.userId)))];
+  const { data: mem } = await supabase.from("memberships").select("user_id").eq("org_id", org.id).in("user_id", ids);
+  const onTeam = new Set((mem ?? []).map((m) => m.user_id));
+  const errors: string[] = [];
+  const byUser = new Map<string, Record<string, CellStored>>();
+  for (const c of changes) {
+    if (!onTeam.has(c.userId) || !isEditKey(c.key)) continue;
+    const r = parseCell(c.key, String(c.value ?? ""));
+    if ("error" in r) { errors.push(r.error); continue; }
+    byUser.set(c.userId, { ...byUser.get(c.userId), [EDITABLE[c.key]]: r.value });
+  }
+  let birthdays = false;
+  const results = await Promise.all([...byUser].map(([id, patch]) => supabase.from("profiles").update(patch as Partial<Profile>).eq("id", id)));
+  for (const r of results) if (r.error) errors.push(r.error.message);
+  for (const [id, patch] of byUser) {
+    expireUser(id);
+    if ("birthday" in patch) birthdays = true;
+    after(() => syncSheetsForMember(id));
+  }
+  if (birthdays) after(() => syncBirthdaysToGoogle(org.id)); // keep the team Google Calendar's birthdays right
   revalidatePath("/admin/members");
+  return { ok: true, errors: [...new Set(errors)] };
 }
 
 /** Members page checkbox: cap the roster (join code stops admitting new people at the cap). */

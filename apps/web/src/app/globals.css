@@ -117,6 +117,12 @@ button.sheet-cell:hover { background: #f5f6fa; border-color: #c8cde0; }
 .gsheet thead .labels th { font-weight: 700; white-space: nowrap; }
 .gsheet tbody tr:hover td { background: #f5f6fa; }
 .gsheet tr.pending td { background: #fffbeb; }
+/* Members roster cells (members-sheet.tsx): selection and in-cell editing, like Sheets */
+.gsheet td.sheet-cell { cursor: cell; user-select: none; }
+.gsheet td.sheet-cell.cell-sel, .gsheet tbody tr:hover td.sheet-cell.cell-sel { background: #e8f0fe; }
+.gsheet td.sheet-cell.cell-cur { box-shadow: inset 0 0 0 2px #1a73e8; }
+.gsheet .cell-edit { position: absolute; left: 0; top: 0; z-index: 5; height: 100%; padding: 3px 8px; font: inherit; color: #1a1f36;
+  background: #fff; border: 0; border-radius: 0; outline: none; box-shadow: inset 0 0 0 2px #1a73e8, 0 2px 6px rgba(60,64,67,.25); }
 /* Table tools (members-sheet.tsx): header ▾ menus, group rows */
 .gsheet .sheet-th-btn { margin-left: auto; padding: 0 3px; border-radius: 3px; color: #5f6368; opacity: 0; }
 .gsheet .sheet-th:hover .sheet-th-btn, .gsheet .sheet-th-btn:focus-visible, .gsheet .sheet-th-btn[aria-expanded="true"] { opacity: 1; }
