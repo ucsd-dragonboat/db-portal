@@ -286,7 +286,7 @@ export default function DataSheet<R extends { id: string }>({
     const isEditing = editing?.r === ri && editing.c === ci;
     return (
       <td key={c.key} data-cell={`${ri}:${ci}`}
-        className={[className, "sheet-cell", selected && "cell-sel", current && "cell-cur", isEditing && "relative"].filter(Boolean).join(" ")}
+        className={[className, "gcell", selected && "cell-sel", current && "cell-cur", isEditing && "relative"].filter(Boolean).join(" ")}
         onMouseDown={(e) => onCellDown(e, { r: ri, c: ci })}
         onMouseEnter={() => { if (dragging.current && sel) setSel({ a: sel.a, f: { r: ri, c: ci } }); }}
         onDoubleClick={() => startEdit({ r: ri, c: ci })}>
