@@ -1,13 +1,15 @@
 import { computeDriverStats, computePairStats, drivesByEvent, type Trip } from "@db/carpool";
-import Icon from "@/components/icon";
 import { requireOrg } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import type { CarpoolTrip, Membership, Profile } from "@/lib/database.types";
-import { PairsView, StatCell } from "./forms";
-import DrivesInfo from "./drives-info";
+import { PairsView } from "./forms";
+import { DriverSheet, GeneralSheet, type StatRow } from "./stats-sheet";
+import StatTabs, { STAT_TABS, type StatTab } from "./tabs";
 
-export default async function StatisticsPage() {
-  const { org, isAdmin } = await requireOrg();
+export default async function StatisticsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+  const { tab: rawTab } = await searchParams;
+  const tab: StatTab = STAT_TABS.find((t) => t.key === rawTab)?.key ?? "general";
+  const { org, isAdmin, userId } = await requireOrg();
   const supabase = await createClient();
 
   // Attendance is counted in Postgres (migration 0027) rather than by pulling every
@@ -17,7 +19,7 @@ export default async function StatisticsPage() {
     supabase.from("memberships").select("*, profile:profiles(*)").eq("org_id", org.id),
     // Each trip's day and its event's name, for the Times Drove breakdown.
     supabase.from("carpool_trips").select("*, event:events(title, starts_at, group:event_groups(name))").eq("org_id", org.id),
-    supabase.rpc("attendance_counts", { org: org.id }),
+    tab === "general" ? supabase.rpc("attendance_counts", { org: org.id }) : Promise.resolve({ data: [] as { user_id: string; n: number }[] }),
   ]);
   const roster = ((members ?? []) as (Membership & { profile: Profile })[]).sort((a, b) => a.profile.full_name.localeCompare(b.profile.full_name));
 
@@ -28,7 +30,6 @@ export default async function StatisticsPage() {
     driverId: t.driver_id, passengerIds: t.passenger_ids, distanceKm: t.distance_km, durationMin: t.duration_min,
   }));
   const driverStats = computeDriverStats(carpoolTrips);
-  const pairStats = computePairStats(carpoolTrips);
 
   // Times Drove ⓘ: drives per event — an event group's days merge into one line under
   // the group's name ("Time Trials (2)"); a day without a group uses its own title.
@@ -48,55 +49,40 @@ export default async function StatisticsPage() {
     const items = [...byName.entries()].sort((a, b) => b[1].latest.localeCompare(a[1].latest)).map(([label, v]) => ({ label, count: v.count }));
     return adjustment ? [...items, { label: "Manual adjustment", count: adjustment }] : items;
   };
+
+  // Shown = computed + the admin's correction (migrations 0025, 0043).
+  const rows: StatRow[] = roster.map(({ user_id: id, profile: p }) => {
+    const d = driverStats[id];
+    return {
+      id, name: p.full_name || p.email, isSelf: id === userId,
+      attendance: (attendanceYes[id] ?? 0) + p.attendance_adjustment,
+      drives: (d?.timesDriven ?? 0) + (p.drives_adjustment ?? 0),
+      miles: Math.round(((d?.milesDriven ?? 0) + Number(p.miles_adjustment ?? 0)) * 10) / 10,
+      minutes: Math.round((d?.minutesDriven ?? 0) + Number(p.minutes_adjustment ?? 0)),
+      breakdown: drivesBreakdown(id, p.drives_adjustment ?? 0),
+    };
+  });
   const names = Object.fromEntries(roster.map((m) => [m.user_id, m.profile.full_name || m.profile.email]));
+
+  const about: Record<StatTab, string> = {
+    general: "Attendance and driving totals for the whole team. Miles/minutes only count carpools published after this page shipped.",
+    drivers: "Everyone who has driven. The grey amounts are each driver’s estimated share of the gas fund — their part of the team’s times drove, and of its miles drove.",
+    social: "Who has ridden in the same car, and how often.",
+  };
 
   return (
     <div className="space-y-4">
       <div>
         <h1 className="text-2xl font-normal">Statistics</h1>
         <p className="text-sm" style={{ color: "var(--g-grey-600)" }}>
-          Attendance and driving totals for the whole team. Miles/minutes only count carpools published after this page shipped.{isAdmin && " Type a new total in any cell and Save to correct it — later carpools keep adding to it."}
+          {about[tab]}{isAdmin && tab !== "social" && " Double-click any total to correct it — later carpools keep adding to it."}
         </p>
       </div>
+      <StatTabs active={tab} />
 
-      <div className="sheet-wrap">
-        <div className="flex items-center gap-2 border-b px-3 py-2 text-xs" style={{ borderColor: "var(--g-grey-300)", background: "var(--g-green-soft)", color: "var(--g-green)" }}>
-          <span className="font-medium"><Icon name="table" /> Roster</span>
-        </div>
-        <table className="gsheet">
-          <thead>
-            <tr><th className="gutter" />{Array.from({ length: 6 }, (_, i) => <th key={i} className="gutter">{String.fromCharCode(65 + i)}</th>)}</tr>
-            <tr className="labels"><th className="gutter w-8">#</th><th>Name</th><th>Attendance</th><th>Times Drove</th><th>Miles Drove</th><th>Minutes Drove</th></tr>
-          </thead>
-          <tbody>
-            {roster.map((m, i) => {
-              const d = driverStats[m.user_id], p = m.profile;
-              // Shown = computed + the admin's correction (migrations 0025, 0043).
-              const att = attendanceYes[m.user_id] ?? 0, drives = d?.timesDriven ?? 0, miles = d?.milesDriven ?? 0, mins = d?.minutesDriven ?? 0;
-              const shown = {
-                attendance: att + p.attendance_adjustment,
-                drives: drives + (p.drives_adjustment ?? 0),
-                miles: Math.round((miles + Number(p.miles_adjustment ?? 0)) * 10) / 10,
-                minutes: Math.round(mins + Number(p.minutes_adjustment ?? 0)),
-              };
-              const cell = (field: keyof typeof shown, computed: number, text: string, step = 1) =>
-                isAdmin ? <StatCell userId={m.user_id} field={field} computed={computed} value={shown[field]} step={step} /> : text;
-              return (
-                <tr key={m.user_id}>
-                  <td className="gutter">{i + 1}</td>
-                  <td className="font-medium whitespace-nowrap">{p.full_name || p.email}</td>
-                  <td>{cell("attendance", att, String(shown.attendance))}</td>
-                  <td><span className="flex items-center gap-1">{cell("drives", drives, String(shown.drives))}<DrivesInfo items={drivesBreakdown(m.user_id, p.drives_adjustment ?? 0)} /></span></td>
-                  <td>{cell("miles", miles, shown.miles.toFixed(1), 0.1)}</td>
-                  <td>{cell("minutes", mins, String(shown.minutes))}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-
-      <PairsView pairs={pairStats} names={names} />
+      {tab === "general" && <GeneralSheet rows={rows} orgId={org.id} isAdmin={isAdmin} />}
+      {tab === "drivers" && <DriverSheet rows={rows.filter((r) => r.drives > 0 || r.miles > 0)} orgId={org.id} isAdmin={isAdmin} fund={org.gas_fund ?? null} />}
+      {tab === "social" && <PairsView pairs={computePairStats(carpoolTrips)} names={names} />}
     </div>
   );
 }

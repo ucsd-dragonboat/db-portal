@@ -124,6 +124,8 @@ export type Organization = {
   /** A throwaway demo sandbox (migration 0032) — fake members, deleted at demo_expires_at. */
   is_demo: boolean;
   demo_expires_at: string | null;
+  /** Statistics → Driver Statistics: the gas fund split by share of drives (migration 0045). */
+  gas_fund: number | null;
   created_by: string | null;
   created_at: string;
 };
@@ -393,7 +395,7 @@ export type Database = {
       };
       organizations: {
         Row: Row<Organization>;
-        Insert: Insert<Organization, "id" | "member_cap" | "is_demo" | "demo_expires_at" | "created_by" | "created_at">;
+        Insert: Insert<Organization, "id" | "member_cap" | "is_demo" | "demo_expires_at" | "gas_fund" | "created_by" | "created_at">;
         Update: Partial<Organization>;
         Relationships: [];
       };
