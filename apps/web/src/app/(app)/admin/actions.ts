@@ -449,14 +449,14 @@ export async function updateStatCells(changes: { userId: string; key: string; va
   const driven = computeDriverStats((trips ?? []).map((t) => ({ driverId: t.driver_id, passengerIds: t.passenger_ids, distanceKm: Number(t.distance_km), durationMin: Number(t.duration_min) })));
   const attended = new Map((counts ?? []).map((r) => [r.user_id, Number(r.n)]));
   const computed = (id: string, key: StatKey) =>
-    key === "attendance" ? attended.get(id) ?? 0 : key === "drives" ? driven[id]?.timesDriven ?? 0 : key === "miles" ? driven[id]?.milesDriven ?? 0 : driven[id]?.minutesDriven ?? 0;
+    key === "attendance" ? attended.get(id) ?? 0 : key === "drives" ? driven[id]?.timesDriven ?? 0 : key === "distance" ? driven[id]?.milesDriven ?? 0 : driven[id]?.minutesDriven ?? 0;
   const errors: string[] = [];
   const byUser = new Map<string, Record<string, number>>();
   for (const c of changes) {
     if (!onTeam.has(c.userId) || !isStatKey(c.key)) continue;
     const r = parseStat(c.key, String(c.value ?? ""));
     if ("error" in r) { errors.push(r.error); continue; }
-    // Miles/minutes columns are numeric, so the unrounded difference makes the shown total exactly what was typed.
+    // Distance/minutes columns are numeric, so the unrounded difference makes the shown total exactly what was typed.
     byUser.set(c.userId, { ...byUser.get(c.userId), [STAT_FIELDS[c.key].column]: r.value - computed(c.userId, c.key) });
   }
   const results = await Promise.all([...byUser].map(([id, patch]) => supabase.from("profiles").update(patch as Partial<Profile>).eq("id", id)));
