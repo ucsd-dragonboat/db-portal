@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computeDriverStats, computePairStats, drivesByEvent, type Trip } from './stats'
+import { computeDriverStats, computePairStats, drivesByEvent, gasPayouts, type Trip } from './stats'
 
 const trip = (driverId: string, passengerIds: string[], distanceKm = 10, durationMin = 20): Trip => ({
   driverId, passengerIds, distanceKm, durationMin,
@@ -55,5 +55,24 @@ describe('drivesByEvent', () => {
     const stats = computeDriverStats(trips)
     for (const [driver, byEvent] of Object.entries(drivesByEvent(trips)))
       expect(Object.values(byEvent).reduce((n, c) => n + c, 0)).toBe(stats[driver].timesDriven)
+  })
+})
+
+describe('gasPayouts', () => {
+  const sum = (o: Record<string, number>) => Math.round(Object.values(o).reduce((s, v) => s + v, 0) * 100) / 100
+  it('splits the fund by share of the total', () => {
+    expect(gasPayouts({ a: 3, b: 1 }, 100)).toEqual({ a: 75, b: 25 })
+  })
+  it('adds up to the fund exactly, to the cent', () => {
+    const p = gasPayouts({ a: 1, b: 1, c: 1 }, 100)
+    expect(sum(p)).toBe(100)
+    expect(Object.values(p).sort()).toEqual([33.33, 33.33, 33.34])
+    expect(sum(gasPayouts({ a: 12.7, b: 3.14, c: 99.9, d: 0.4 }, 487.55))).toBe(487.55)
+  })
+  it('gives nothing without a fund or a total, and nothing to people at 0', () => {
+    expect(gasPayouts({ a: 3 }, null)).toEqual({})
+    expect(gasPayouts({ a: 3 }, 0)).toEqual({})
+    expect(gasPayouts({ a: 0, b: 0 }, 100)).toEqual({})
+    expect(gasPayouts({ a: 2, b: 0 }, 50)).toEqual({ a: 50 })
   })
 })
