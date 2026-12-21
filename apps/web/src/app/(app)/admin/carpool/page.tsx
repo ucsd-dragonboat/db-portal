@@ -107,7 +107,7 @@ export default async function AdminCarpoolPage({ searchParams }: { searchParams:
   // Riders whose answer was an on-campus spot → its name: they're on campus in the TOTAL
   // panel whether or not a campus keyword matches the name.
   const campusSpots: Record<string, string> = {};
-  const [{ data: rs }, { data: layouts }, { data: pickups }, { data: formLinks }, runBy, queued, { data: savedLocs }, google, sheetLink] = await Promise.all([
+  const [{ data: rs }, { data: layouts }, { data: pickups }, { data: formLinks }, runBy, queued, { data: savedLocs }, google, sheetLink, { data: members }] = await Promise.all([
     // Yes only — a Maybe isn't attending until they change it (see lib/attendees.ts).
     supabase.from("rsvps").select("*, profile:profiles(*)").eq("event_id", event.id).eq("status", "yes"),
     supabase.from("carpools").select("*").eq("event_id", event.id).order("sort_order").order("created_at"),
@@ -115,9 +115,11 @@ export default async function AdminCarpoolPage({ searchParams }: { searchParams:
     supabase.from("form_events").select("form:forms(id, questions)").eq("event_id", event.id),
     latestRuns(supabase, [event.id]),
     queuedDays(supabase, [event.id]),
-    supabase.from("saved_locations").select("name").eq("org_id", org.id),
+    supabase.from("saved_locations").select("id, name").eq("org_id", org.id),
     org.is_demo ? null : getGoogleConnection(userId).catch(() => null), // demo teams don't link Google
     org.is_demo ? null : getCarpoolSheetLink(org.id),
+    // Everyone on the team, so the TOTAL columns can register someone who hasn't answered.
+    supabase.from("memberships").select("profile:profiles(id, full_name, email)").eq("org_id", org.id),
   ]);
   // A saved-location spot is stored on the RSVP as the location's name (attachPickupCoords).
   const savedSpotNames = new Set((savedLocs ?? []).map((s) => s.name.trim().toLowerCase()));
@@ -134,6 +136,20 @@ export default async function AdminCarpoolPage({ searchParams }: { searchParams:
     for (const id of layoutMembers(upgradeCarpoolData(l.data, {}))) elsewhere.set(id, l.name);
   }
   const elsewhereNames: { name: string; layout: string }[] = [];
+
+  // Not going yet (no Yes RSVP) → can be registered from a TOTAL column. People an admin
+  // registered that way can be taken back off (✕).
+  const goingIds = new Set((rs ?? []).map((r) => r.user_id));
+  const addedIds = (rs ?? []).filter((r) => r.added_by).map((r) => r.user_id);
+  const addable = (members ?? [])
+    .map((m) => m.profile as unknown as { id: string; full_name: string | null; email: string } | null)
+    .filter((p): p is { id: string; full_name: string | null; email: string } => !!p && !goingIds.has(p.id))
+    .map((p) => ({ id: p.id, name: p.full_name || p.email }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const spots = [
+    ...(pickups ?? []).map((p) => ({ value: p.id, name: p.name })),
+    ...(savedLocs ?? []).map((l) => ({ value: `saved:${l.id}`, name: l.name })),
+  ].sort((a, b) => a.name.localeCompare(b.name));
 
   const pickupBy = new Map((pickups ?? []).map((p) => [p.id, p]));
   for (const r of (rs ?? []) as (Rsvp & { profile: Profile })[]) {
@@ -216,7 +232,8 @@ export default async function AdminCarpoolPage({ searchParams }: { searchParams:
         destination={event.location_lat != null && event.location_lon != null ? { lat: event.location_lat, lon: event.location_lon, label: event.location_name ?? event.title } : null}
         riders={riders} drivers={drivers} needsRide={needsRide} saved={saved}
         pickupNames={pickupNames} campusSpots={campusSpots} funFactQuestions={funFactQuestions} funFactAnswers={funFactAnswers}
-        sheetImport={org.is_demo ? null : { connected: !!google }} />
+        sheetImport={org.is_demo ? null : { connected: !!google }}
+        addable={addable} addedIds={addedIds} spots={spots} />
     </div>
   );
 }

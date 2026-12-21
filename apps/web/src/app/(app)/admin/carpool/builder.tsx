@@ -12,7 +12,7 @@ import {
   DEFAULT_SHEET_COLORS, sheetColors, textOn, type SheetColorKey,
   applySheetImport, guestMatchText, layoutRiders, linkGuest, removeGuest as dropGuest, setGuestCol, setOrigin, type SheetEntry,
 } from "@db/carpool";
-import { optimizeLayout, routeCar, saveCarpool } from "./actions";
+import { optimizeLayout, registerForDay, routeCar, saveCarpool, unregisterFromDay } from "./actions";
 import { ColorPicker, SheetColorsProvider, colorBar } from "./sheet-colors";
 import { CarGrid, DiyRow, parseDrag, type DirKey, type GridHandlers } from "./car-grid";
 import { DiscrepancyTracker, FunFactPanel, NotesPanel, TotalPanel, type DiffChip } from "./side-panels";
@@ -27,7 +27,7 @@ const COLORS = ["#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed", "#db2777"
 /** Sheets-style rides workspace: GOING/BACK sections of ON/OFF-CAMPUS car columns
  * + DIY, TOTAL roster with campus grouping, fun-fact column, discrepancy tracker.
  * destination === null → Optimize and the route map are disabled. */
-export default function CarpoolBuilder({ eventId, carpoolId, initialName, destination, riders, drivers, needsRide, saved, pickupNames, campusSpots, funFactQuestions, funFactAnswers, sheetImport }: {
+export default function CarpoolBuilder({ eventId, carpoolId, initialName, destination, riders, drivers, needsRide, saved, pickupNames, campusSpots, funFactQuestions, funFactAnswers, sheetImport, addable, addedIds, spots }: {
   eventId: string; carpoolId: string | null; initialName: string; destination: Destination | null; riders: Record<string, Rider>;
   drivers: { id: string; seats: number }[]; needsRide: string[]; saved: SavedCarpool | null;
   pickupNames: Record<string, string>;
@@ -37,6 +37,12 @@ export default function CarpoolBuilder({ eventId, carpoolId, initialName, destin
   funFactAnswers: Record<string, { userId: string; name: string; text: string }[]>;
   /** Response-sheet import (null on demo teams, which don't link Google). */
   sheetImport: { connected: boolean } | null;
+  /** Team members not going yet — typing one in a TOTAL column registers them. */
+  addable: { id: string; name: string }[];
+  /** Registered from here by an admin, so ✕ can take them back off. */
+  addedIds: string[];
+  /** On-campus pickup spots, for someone registered ON CAMPUS with no default spot. */
+  spots: { value: string; name: string }[];
 }) {
   // What the form responses say. Changes to it live on this layout only (data.roles).
   const form = useMemo<FormRides>(() => ({ drivers, needsRide }), [drivers, needsRide]);
@@ -192,6 +198,34 @@ export default function CarpoolBuilder({ eventId, carpoolId, initialName, destin
   const addGuest = (col: CarpoolGuest["col"], name: string) =>
     setData((s) => ({ ...s, guests: [...s.guests, { id: `x:${Math.random().toString(36).slice(2, 9)}`, name, col }] }));
   const removeGuest = (id: string) => setData((s) => dropGuest(s, id));
+  // Registering someone writes their RSVP right away (not on Save); a new driver also
+  // gets their car in both directions, like a form driver.
+  const register = async (col: CarpoolGuest["col"], id: string, spot?: string) => {
+    const r = await registerForDay(eventId, id, col, spot);
+    if ("error" in r) { setMsg(r.error); return r; }
+    if ("needSpot" in r) return r;
+    const cap = r.capacity;
+    if (cap != null) {
+      const band = matchKeyword(r.name, data.collegeKeywords) ? "onCampus" : "offCampus";
+      setData((s) => ({ ...s, going: addDriverToDirSet(s.going, band, id, cap, "g"), back: addDriverToDirSet(s.back, band, id, cap, "b") }));
+    }
+    setMsg(`Registered ${r.name} for this day (${col === "drivers" ? "driving" : col === "diy" ? "DIY" : col === "onCampus" ? "needs a ride, on campus" : "needs a ride, off campus"})`);
+    router.refresh();
+    return r;
+  };
+  const unregister = async (id: string) => {
+    const who = riders[id]?.name ?? "them";
+    if (!confirm(`Remove ${who}'s RSVP for this day? They'll no longer be marked as going.`)) return;
+    const r = await unregisterFromDay(eventId, id);
+    if ("error" in r) { setMsg(r.error); return; }
+    // Out of this layout too (their car goes; its passengers become unplaced).
+    setData((s) => DIRS.reduce((acc, dir) => {
+      const spot = spotOf(acc[dir], id);
+      return { ...acc, [dir]: spot.kind === "driver" ? removeCarFromDirSet(acc[dir], spot.carId) : removeFromDirSet(acc[dir], id) };
+    }, s));
+    setMsg(`Removed ${who}'s RSVP`);
+    router.refresh();
+  };
   const linkGuests = (pairs: { guestId: string; memberId: string }[]) => {
     setData((s) => pairs.reduce((acc, p) => linkGuest(acc, p.guestId, p.memberId, form), s));
     setMsg(`Linked ${pairs.length === 1 ? `${data.guests.find((g) => g.id === pairs[0].guestId)?.name} → ${riders[pairs[0].memberId]?.name}` : `${pairs.length} guests`} — Save to keep it`);
@@ -498,7 +532,8 @@ export default function CarpoolBuilder({ eventId, carpoolId, initialName, destin
                 </div>
                 <div {...colorBar(colorCtx, "sep")} className="w-[14px] shrink-0 self-stretch" />
                 <TotalPanel riders={effRiders} drivers={diff.drivers} driverSeats={new Map(drivers.map((d) => [d.id, d.seats]))} grouped={diff.grouped} diy={diff.diy} guests={data.guests}
-                  placedNote={placedNote} onUnseatDrop={unseatDrop} onRoleDrop={roleDrop} onAddGuest={addGuest} onRemoveGuest={removeGuest} onRevert={revert} />
+                  placedNote={placedNote} onUnseatDrop={unseatDrop} onRoleDrop={roleDrop} onAddGuest={addGuest} onRemoveGuest={removeGuest} onRevert={revert}
+                  addable={addable} addedIds={addedIds} spots={spots} onRegister={register} onUnregister={unregister} />
               </div>
             </div>
             <div className="ml-3">
