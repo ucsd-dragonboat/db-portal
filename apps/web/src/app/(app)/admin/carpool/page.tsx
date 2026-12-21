@@ -109,7 +109,7 @@ export default async function AdminCarpoolPage({ searchParams }: { searchParams:
   const campusSpots: Record<string, string> = {};
   const [{ data: rs }, { data: layouts }, { data: pickups }, { data: formLinks }, runBy, queued, { data: savedLocs }, google, sheetLink, { data: members }] = await Promise.all([
     // Yes only — a Maybe isn't attending until they change it (see lib/attendees.ts).
-    supabase.from("rsvps").select("*, profile:profiles(*)").eq("event_id", event.id).eq("status", "yes"),
+    supabase.from("rsvps").select("*, profile:profiles!user_id(*)").eq("event_id", event.id).eq("status", "yes"),
     supabase.from("carpools").select("*").eq("event_id", event.id).order("sort_order").order("created_at"),
     supabase.from("pickup_locations").select("*").eq("org_id", org.id),
     supabase.from("form_events").select("form:forms(id, questions)").eq("event_id", event.id),
@@ -119,7 +119,7 @@ export default async function AdminCarpoolPage({ searchParams }: { searchParams:
     org.is_demo ? null : getGoogleConnection(userId).catch(() => null), // demo teams don't link Google
     org.is_demo ? null : getCarpoolSheetLink(org.id),
     // Everyone on the team, so the TOTAL columns can register someone who hasn't answered.
-    supabase.from("memberships").select("profile:profiles(id, full_name, email)").eq("org_id", org.id),
+    supabase.from("memberships").select("profile:profiles!user_id(id, full_name, email)").eq("org_id", org.id),
   ]);
   // A saved-location spot is stored on the RSVP as the location's name (attachPickupCoords).
   const savedSpotNames = new Set((savedLocs ?? []).map((s) => s.name.trim().toLowerCase()));
@@ -174,7 +174,7 @@ export default async function AdminCarpoolPage({ searchParams }: { searchParams:
   // Every response to the form, not just people riding this day — so names come with them.
   const funFactAnswers: Record<string, { userId: string; name: string; text: string }[]> = {};
   if (forms.length) {
-    const { data: responses } = await supabase.from("form_responses").select("user_id, answers, profile:profiles(full_name, email)").in("form_id", forms.map((f) => f.id));
+    const { data: responses } = await supabase.from("form_responses").select("user_id, answers, profile:profiles!user_id(full_name, email)").in("form_id", forms.map((f) => f.id));
     for (const q of funFactQuestions) {
       const rows = (responses ?? [])
         .map((r) => {
