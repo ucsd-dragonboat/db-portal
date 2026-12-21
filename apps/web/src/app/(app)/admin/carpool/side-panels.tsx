@@ -4,6 +4,9 @@ import { useState } from "react";
 import { textOn } from "@db/carpool";
 import { colorBar, useSheetColors } from "./sheet-colors";
 import type { CarpoolGuest, FormChange, GuestCol, Rider } from "@db/carpool";
+import type { registerForDay } from "./actions";
+
+type RegisterResult = Awaited<ReturnType<typeof registerForDay>>;
 
 const GRID = "#e0e0e0";
 const cellBorder = { borderRight: `1px solid ${GRID}`, borderBottom: `1px solid ${GRID}` };
@@ -25,8 +28,8 @@ const DIFF = {
   added: { bg: "#dafbe1", fg: "#1a7f37", sign: "+" },
 };
 
-const Chip = ({ id, name, note, onRemove, diff, title, onRevert }: {
-  id: string; name: string; note?: React.ReactNode; onRemove?: () => void;
+const Chip = ({ id, name, note, onRemove, removeTitle = "Remove this write-in", diff, title, onRevert }: {
+  id: string; name: string; note?: React.ReactNode; onRemove?: () => void; removeTitle?: string;
   diff?: { state: "removed" | "added"; dirs: string; strike: boolean }; title?: string; onRevert?: () => void;
 }) => {
   const d = diff ? DIFF[diff.state] : null;
@@ -38,7 +41,7 @@ const Chip = ({ id, name, note, onRemove, diff, title, onRevert }: {
       {diff?.dirs && <span className="shrink-0 rounded-sm px-0.5 text-[10px] font-medium" style={{ color: d!.fg, border: `1px solid ${d!.fg}` }}>{diff.dirs}</span>}
       {note && <span className="shrink-0 text-[10px]" style={{ color: "var(--g-grey-600)" }}>{note}</span>}
       {onRevert && <button type="button" onClick={onRevert} tabIndex={-1} className="shrink-0 text-[11px]" style={{ color: DIFF.added.fg }} title="Revert to the form response">↺</button>}
-      {onRemove && <button type="button" onClick={onRemove} tabIndex={-1} className="hidden shrink-0 text-slate-300 hover:text-red-600 group-hover:inline" title="Remove this write-in">✕</button>}
+      {onRemove && <button type="button" onClick={onRemove} tabIndex={-1} className="hidden shrink-0 text-slate-300 hover:text-red-600 group-hover:inline" title={removeTitle}>✕</button>}
     </div>
   );
 };
@@ -46,23 +49,79 @@ const Chip = ({ id, name, note, onRemove, diff, title, onRevert }: {
 const ROLE_NAME = { driver: "driving", rider: "needs a ride", diy: "DIY" } as const;
 const dirName = (c: FormChange) => (c.dir === "going" ? "Going" : "Back");
 
-/** One free-text cell per column: type a name, Enter/blur writes them in. */
-function GuestInput({ onAdd }: { onAdd: (name: string) => void }) {
+/** The empty cell at the bottom of each column. Typing suggests team members who
+ * aren't going yet; picking one registers them for the day (their RSVP is written
+ * right away). Anything else, Enter/blur adds a temporary write-in like before. ON
+ * CAMPUS asks for a pickup spot when the member has no default one. */
+function AddInput({ addable, spots, onAdd, onRegister }: {
+  addable: { id: string; name: string }[];
+  spots: { value: string; name: string }[];
+  onAdd: (name: string) => void;
+  onRegister: (id: string, spot?: string) => Promise<RegisterResult>;
+}) {
   const [v, setV] = useState("");
-  const commit = () => { if (v.trim()) onAdd(v.trim()); setV(""); };
+  const [open, setOpen] = useState(false);
+  const [hi, setHi] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [ask, setAsk] = useState<{ id: string; name: string } | null>(null);
+  const t = v.trim().toLowerCase();
+  const matches = t ? addable.filter((o) => o.name.toLowerCase().includes(t)).slice(0, 8) : [];
+  const pick = async (o: { id: string; name: string }, spot?: string) => {
+    setV(""); setOpen(false); setHi(0); setBusy(true);
+    const r = await onRegister(o.id, spot);
+    setBusy(false);
+    setAsk("needSpot" in r ? o : null);
+  };
+  const commit = () => {
+    const exact = addable.find((o) => o.name.toLowerCase() === t);
+    if (exact) { pick(exact); return; }
+    if (v.trim()) onAdd(v.trim());
+    setV(""); setOpen(false);
+  };
+  if (ask) {
+    return (
+      <div className={`${cell} gap-1 bg-white`} style={cellBorder} title={`${ask.name} has no default pickup spot`}>
+        <select autoFocus defaultValue="" disabled={busy} onChange={(e) => e.target.value && pick(ask, e.target.value)}
+          className="min-w-0 flex-1 bg-transparent text-[12px] outline-none">
+          <option value="" disabled>{ask.name}: spot?</option>
+          {spots.map((sp) => <option key={sp.value} value={sp.value}>{sp.name}</option>)}
+        </select>
+        <button type="button" onClick={() => setAsk(null)} className="shrink-0 text-slate-300 hover:text-red-600" aria-label="Cancel">✕</button>
+      </div>
+    );
+  }
   return (
-    <div className={`${cell} bg-white`} style={cellBorder}>
-      <input value={v} onChange={(e) => setV(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } if (e.key === "Escape") setV(""); }}
-        onBlur={commit} placeholder="+ write in…"
+    <div className={`relative ${cell} bg-white`} style={cellBorder}>
+      <input value={v} disabled={busy} onChange={(e) => { setV(e.target.value); setOpen(true); setHi(0); }}
+        onKeyDown={(e) => {
+          const listing = open && matches.length > 0;
+          if (listing && e.key === "ArrowDown") { e.preventDefault(); setHi((h) => Math.min(h + 1, matches.length - 1)); }
+          else if (listing && e.key === "ArrowUp") { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
+          else if (listing && (e.key === "Enter" || e.key === "Tab")) { e.preventDefault(); pick(matches[hi]); }
+          else if (e.key === "Enter") { e.preventDefault(); commit(); }
+          else if (e.key === "Escape") { setV(""); setOpen(false); }
+        }}
+        onBlur={commit} placeholder={busy ? "registering…" : "+ add…"}
         className="w-full min-w-0 bg-transparent text-[13px] outline-none placeholder:text-slate-300" />
+      {open && matches.length > 0 && (
+        <ul className="absolute left-0 top-full z-30 max-h-52 w-56 overflow-y-auto border bg-white text-[13px] shadow-lg" style={{ borderColor: GRID }}>
+          {matches.map((o, i) => (
+            <li key={o.id}>
+              <button type="button" onMouseDown={(e) => { e.preventDefault(); pick(o); }}
+                className={`w-full truncate px-2 py-1 text-left ${i === hi ? "bg-sky-100" : "hover:bg-slate-50"}`}>
+                {o.name} <span className="text-[10px]" style={{ color: "var(--g-grey-600)" }}>· register</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
 
 /** Right-of-grid TOTAL block, styled like the template. Columns accept hand-typed
  * write-ins (guests) and stretch to the sheet's full height with gridlines. */
-export function TotalPanel({ riders, drivers, driverSeats, grouped, diy, guests, placedNote, onUnseatDrop, onRoleDrop, onAddGuest, onRemoveGuest, onRevert }: {
+export function TotalPanel({ riders, drivers, driverSeats, grouped, diy, guests, placedNote, onUnseatDrop, onRoleDrop, onAddGuest, onRemoveGuest, onRevert, addable, addedIds, spots, onRegister, onUnregister }: {
   riders: Record<string, Rider>;
   drivers: DiffChip[];
   /** Seats (incl. driver) each form driver put on the form. */
@@ -78,8 +137,14 @@ export function TotalPanel({ riders, drivers, driverSeats, grouped, diy, guests,
   onAddGuest: (col: GuestCol, name: string) => void;
   onRemoveGuest: (id: string) => void;
   onRevert: (changes: FormChange[]) => void;
+  addable: { id: string; name: string }[];
+  addedIds: string[];
+  spots: { value: string; name: string }[];
+  onRegister: (col: GuestCol, id: string, spot?: string) => Promise<RegisterResult>;
+  onUnregister: (id: string) => void;
 }) {
   const ctx = useSheetColors();
+  const added = new Set(addedIds);
   const name = (id: string) => riders[id]?.name ?? "?";
   const guestsIn = (col: GuestCol) => guests.filter((g) => g.col === col);
   // Counts are this layout's: someone moved out of a column in both directions isn't counted there.
@@ -105,6 +170,7 @@ export function TotalPanel({ riders, drivers, driverSeats, grouped, diy, guests,
       <Chip key={`${c.id}:${c.state}`} id={c.id} name={name(c.id)} title={title}
         note={<>{seats}{placedNote(c.id)}</>}
         diff={c.state === "same" ? undefined : { state: c.state, dirs: c.dirs, strike: c.state === "removed" && !c.partial }}
+        onRemove={added.has(c.id) && c.state !== "added" ? () => onUnregister(c.id) : undefined} removeTitle="Remove their RSVP (registered here by an admin)"
         onRevert={revertable.length ? () => onRevert(revertable) : undefined} />
     );
   };
@@ -120,7 +186,7 @@ export function TotalPanel({ riders, drivers, driverSeats, grouped, diy, guests,
   const guestRows = (c: GuestCol) => (
     <>
       {guestsIn(c).map((g) => <Chip key={g.id} id={g.id} name={g.name} note={placedNote(g.id)} onRemove={() => onRemoveGuest(g.id)} />)}
-      <GuestInput onAdd={(n) => onAddGuest(c, n)} />
+      <AddInput addable={addable} spots={spots} onAdd={(n) => onAddGuest(c, n)} onRegister={(id, spot) => onRegister(c, id, spot)} />
       <div className="min-h-[22px] flex-1" style={fillerStyle} />
     </>
   );
@@ -171,7 +237,7 @@ export function TotalPanel({ riders, drivers, driverSeats, grouped, diy, guests,
           {guestRows("diy")}
         </div>
       </div>
-      <p className="px-1 py-1 text-[10px]" style={{ color: "var(--g-grey-600)" }}>Drag a name into a car, or between these columns to switch driver / needs a ride / DIY (both directions); drop a passenger on their own column to unseat. Drag a car&apos;s driver name to move the car; drop a person on a driver cell to make them the driver. Type in a column to add a temporary write-in. G/B = placed Going/Back.
+      <p className="px-1 py-1 text-[10px]" style={{ color: "var(--g-grey-600)" }}>Drag a name into a car, or between these columns to switch driver / needs a ride / DIY (both directions); drop a passenger on their own column to unseat. Drag a car&apos;s driver name to move the car; drop a person on a driver cell to make them the driver. Type in a column to register a team member who isn&apos;t going yet (their RSVP is saved right away; ✕ undoes it), or any other name for a temporary write-in. G/B = placed Going/Back.
         <br /><span style={{ color: DIFF.removed.fg }}>− red</span> / <span style={{ color: DIFF.added.fg }}>+ green</span> = changed from the form in this layout only (boxed G/B = that direction); ↺ reverts. Form responses are never edited.</p>
     </div>
   );

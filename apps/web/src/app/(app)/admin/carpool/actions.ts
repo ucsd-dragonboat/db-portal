@@ -6,7 +6,7 @@ import { after } from "next/server";
 import { headers } from "next/headers";
 import {
   guestMatchText, guestRiders, layoutMembers, layoutRiders, locationKey, movedRiders, optimizeCarpool, ridersIn, seatSnapshot, splitByCampus, upgradeCarpoolData,
-  type CarpoolDataV2, type CostMatrix, type DirSet, type LatLon, type Rider,
+  type CarpoolDataV2, type CostMatrix, type GuestCol, type DirSet, type LatLon, type Rider,
 } from "@db/carpool";
 import { requireAdmin } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
@@ -17,7 +17,9 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { driveMatrixWithSource, routeDrive } from "@/lib/routing";
 import { loadDayRiders } from "@/lib/day-riders";
 import { startRun, updateRun } from "@/lib/carpool-runs";
-import type { Json } from "@/lib/database.types";
+import type { Json, Profile, RideChoice } from "@/lib/database.types";
+import { attachPickupCoords } from "@/lib/geocode";
+import { syncSheetsForEvent } from "@/lib/sheet-sync";
 
 type Supabase = Awaited<ReturnType<typeof createClient>>;
 
@@ -209,4 +211,60 @@ export async function unlinkCarpoolSheet(): Promise<void> {
   const { org } = await requireAdmin();
   await createAdminClient().from("carpool_sheet_links").delete().eq("org_id", org.id);
   revalidatePath("/admin/carpool");
+}
+
+/** Register a member for a day from the builder's TOTAL panel, as if they'd answered
+ * the form: DRIVERS = driving, OFF CAMPUS = needs a ride from home, ON CAMPUS = needs a
+ * ride from their default campus spot (or `spot`, a pickup location id or "saved:<id>",
+ * when they have none — `needSpot` asks for one), DIY = getting there themselves. */
+export async function registerForDay(eventId: string, userId: string, col: GuestCol, spot?: string):
+  Promise<{ ok: true; name: string; capacity: number | null } | { needSpot: true } | { error: string }> {
+  const { org, userId: adminId } = await requireAdmin();
+  const supabase = await createClient();
+  const [{ data: ev }, { data: m }, { data: existing }] = await Promise.all([
+    supabase.from("events").select("id").eq("id", eventId).eq("org_id", org.id).maybeSingle(),
+    supabase.from("memberships").select("profile:profiles(*)").eq("org_id", org.id).eq("user_id", userId).maybeSingle(),
+    supabase.from("rsvps").select("status").eq("event_id", eventId).eq("user_id", userId).maybeSingle(),
+  ]);
+  const p = m?.profile as unknown as Profile | null;
+  if (!ev || !p) return { error: "That person or day isn't on your team." };
+  const name = p.full_name || p.email;
+  if (existing?.status === "yes") return { error: `${name} is already going.` };
+
+  let pickup_location_id: string | null = null, pickup_address: string | null = null;
+  if (col === "onCampus") {
+    const chosen = spot || p.default_pickup_location_id || (p.default_saved_location_id ? `saved:${p.default_saved_location_id}` : "");
+    if (!chosen) return { needSpot: true };
+    if (chosen.startsWith("saved:")) pickup_address = chosen;
+    else {
+      const { data: pk } = await supabase.from("pickup_locations").select("id").eq("id", chosen).eq("org_id", org.id).maybeSingle();
+      if (!pk) return { error: "That pickup spot isn't on your team." };
+      pickup_location_id = pk.id;
+    }
+  }
+  const ride: RideChoice = col === "drivers" ? "driver" : col === "diy" ? "self" : "needs_ride";
+  const { rows: [row] } = await attachPickupCoords(supabase, userId, [{
+    event_id: eventId, user_id: userId, status: "yes" as const, ride, seats: null,
+    pickup_location_id, pickup_address, note: null, added_by: adminId,
+  }], org.id);
+  const { error } = await supabase.from("rsvps").upsert(row);
+  if (error) return { error: error.message.includes("added_by") ? "Run migration 0047_rsvp_added_by.sql first" : error.message };
+  after(() => syncSheetsForEvent(eventId));
+  await revalidateDay(supabase, eventId);
+  return { ok: true, name, capacity: ride === "driver" ? (p.car_passengers || 3) + 1 : null };
+}
+
+/** Undo registerForDay: deletes the RSVP, but only one an admin added from the builder
+ * (a member's own answer is never deleted here). */
+export async function unregisterFromDay(eventId: string, userId: string): Promise<{ ok: true } | { error: string }> {
+  const { org } = await requireAdmin();
+  const supabase = await createClient();
+  const { data: ev } = await supabase.from("events").select("id").eq("id", eventId).eq("org_id", org.id).maybeSingle();
+  if (!ev) return { error: "That day isn't on your team." };
+  const { data, error } = await supabase.from("rsvps").delete().eq("event_id", eventId).eq("user_id", userId).not("added_by", "is", null).select("user_id");
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: "They answered the form themselves, so their RSVP stays." };
+  after(() => syncSheetsForEvent(eventId));
+  await revalidateDay(supabase, eventId);
+  return { ok: true };
 }

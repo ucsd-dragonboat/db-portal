@@ -269,6 +269,9 @@ export type Rsvp = {
   note: string | null;
   form_id: string | null;
   updated_at: string;
+  /** The admin who registered this member from the carpool builder; cleared once the
+   * member saves their own RSVP (migration 0047). */
+  added_by?: string | null;
 };
 
 export type QuestionType = "short_text" | "long_text" | "single_choice" | "multi_choice" | "yes_no" | "number" | "info" | "day" | "section" | "file_upload";
@@ -521,7 +524,7 @@ export type Database = {
       };
       rsvps: {
         Row: Row<Rsvp>;
-        Insert: Insert<Rsvp, "ride" | "seats" | "pickup_location_id" | "pickup_address" | "pickup_lat" | "pickup_lon" | "note" | "form_id" | "updated_at">;
+        Insert: Insert<Rsvp, "ride" | "seats" | "pickup_location_id" | "pickup_address" | "pickup_lat" | "pickup_lon" | "note" | "form_id" | "updated_at" | "added_by">;
         Update: Partial<Rsvp>;
         Relationships: [
           { foreignKeyName: "rsvps_event_id_fkey"; columns: ["event_id"]; isOneToOne: false; referencedRelation: "events"; referencedColumns: ["id"] },
