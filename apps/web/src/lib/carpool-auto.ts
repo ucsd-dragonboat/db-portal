@@ -69,7 +69,7 @@ async function build(supabase: AdminClient, orgId: string, eventId: string): Pro
 
   const [{ data: rs }, { data: pickups }] = await Promise.all([
     // Yes only — a Maybe isn't attending until they change it (see lib/attendees.ts).
-    supabase.from("rsvps").select("*, profile:profiles(*)").eq("event_id", eventId).eq("status", "yes"),
+    supabase.from("rsvps").select("*, profile:profiles!user_id(*)").eq("event_id", eventId).eq("status", "yes"),
     supabase.from("pickup_locations").select("*").eq("org_id", orgId),
   ]);
   const pickupBy = new Map((pickups ?? []).map((p) => [p.id, p]));

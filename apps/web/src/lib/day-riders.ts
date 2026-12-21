@@ -20,7 +20,7 @@ export type DayRiders = {
 
 export async function loadDayRiders(supabase: SupabaseClient<Database>, orgId: string, eventId: string): Promise<DayRiders> {
   const [{ data: rs }, { data: pickups }] = await Promise.all([
-    supabase.from("rsvps").select("*, profile:profiles(*)").eq("event_id", eventId).eq("status", "yes"),
+    supabase.from("rsvps").select("*, profile:profiles!user_id(*)").eq("event_id", eventId).eq("status", "yes"),
     supabase.from("pickup_locations").select("*").eq("org_id", orgId),
   ]);
   const pickupBy = new Map((pickups ?? []).map((p) => [p.id, p]));

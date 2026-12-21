@@ -21,7 +21,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
   const supabase = await createClient();
   const [{ data: event }, { data: rsvps }, { data: lineups }, { data: carpools }, { data: pickups }] = await Promise.all([
     supabase.from("events").select("*, group:event_groups(id, name)").eq("id", id).maybeSingle(),
-    supabase.from("rsvps").select("*, profile:profiles(full_name)").eq("event_id", id).order("updated_at"),
+    supabase.from("rsvps").select("*, profile:profiles!user_id(full_name)").eq("event_id", id).order("updated_at"),
     supabase.from("lineups").select("*").eq("event_id", id).eq("published", true).order("created_at"),
     supabase.from("carpools").select("*").eq("event_id", id).eq("published", true).order("sort_order").order("created_at"),
     loadCampusSpots(supabase, org.id).then((data) => ({ data })),

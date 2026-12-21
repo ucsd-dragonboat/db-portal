@@ -26,7 +26,7 @@ export async function recordCarpoolTrips(orgId: string, eventId: string, carpool
   const destination: Destination = { lat: event.location_lat, lon: event.location_lon, label: event.location_name ?? event.title };
 
   const [{ data: rs }, { data: pickups }] = await Promise.all([
-    admin.from("rsvps").select("*, profile:profiles(*)").eq("event_id", eventId),
+    admin.from("rsvps").select("*, profile:profiles!user_id(*)").eq("event_id", eventId),
     admin.from("pickup_locations").select("*").eq("org_id", orgId),
   ]);
   const pickupBy = new Map((pickups ?? []).map((p) => [p.id, p]));
