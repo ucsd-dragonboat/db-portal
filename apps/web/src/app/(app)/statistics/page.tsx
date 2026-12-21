@@ -3,7 +3,7 @@ import { requireOrg } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import type { CarpoolTrip, Membership, Profile } from "@/lib/database.types";
 import { PairsView } from "./forms";
-import { DriverSheet, GeneralSheet, type StatRow } from "./stats-sheet";
+import { DriverSheet, GasFundPanel, GeneralSheet, type StatRow } from "./stats-sheet";
 import StatTabs, { STAT_TABS, type StatTab } from "./tabs";
 
 export default async function StatisticsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
@@ -82,7 +82,12 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
       <StatTabs active={tab} />
 
       {tab === "general" && <GeneralSheet rows={rows} orgId={org.id} isAdmin={isAdmin} />}
-      {tab === "drivers" && <DriverSheet rows={rows.filter((r) => r.drives > 0 || r.km > 0)} orgId={org.id} isAdmin={isAdmin} fund={org.gas_fund ?? null} />}
+      {tab === "drivers" && (
+        <div className="grid items-start gap-4 lg:grid-cols-2">
+          <div className="min-w-0"><DriverSheet rows={rows.filter((r) => r.drives > 0 || r.km > 0)} orgId={org.id} isAdmin={isAdmin} fund={org.gas_fund ?? null} /></div>
+          <GasFundPanel fund={org.gas_fund ?? null} note={org.gas_fund_note ?? null} isAdmin={isAdmin} />
+        </div>
+      )}
       {tab === "social" && <PairsView pairs={computePairStats(carpoolTrips)} names={names} />}
     </div>
   );

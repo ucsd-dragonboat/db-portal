@@ -6,12 +6,12 @@
 // Driver Statistics also shows each driver's share of the gas fund, by times drove and
 // by distance drove, in grey inside those cells.
 
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
 import { gasPayouts } from "@db/carpool";
 import DataSheet, { type SheetEdit } from "@/components/data-sheet";
 import type { SheetColumn } from "@/lib/sheet-view";
 import { isStatKey, kmTo, parseStat, toKm, type DistanceUnit, type StatKey } from "@/lib/stat-cells";
-import { setGasFund, updateStatCells } from "../admin/actions";
+import { setGasFund, setGasFundNote, updateStatCells } from "../admin/actions";
 import DrivesInfo from "./drives-info";
 
 export type StatRow = {
@@ -109,11 +109,10 @@ export function DriverSheet({ rows, orgId, isAdmin, fund }: { rows: StatRow[]; o
     }
     return payout;
   }, [fund]);
-  const toolbar = useMemo(() => <><UnitSlider unit={unit} /><GasFund fund={fund} isAdmin={isAdmin} /></>, [unit, fund, isAdmin]);
   return (
     <DataSheet key={unit} title="Driver Statistics" rows={rows} columns={COLUMNS.drivers[unit]} storageKey={`stats-driver-view:${orgId}`}
       csvName="driver-statistics.csv" emptyText="Nobody has driven yet." edit={isAdmin ? EDITS[unit] : undefined} render={render}
-      decorate={decorate} toolbar={toolbar} />
+      decorate={decorate} toolbar={<UnitSlider unit={unit} />} />
   );
 }
 
@@ -132,31 +131,66 @@ function UnitSlider({ unit }: { unit: DistanceUnit }) {
   );
 }
 
-/** The gas fund: shown to everyone, typed in by admins (Enter or leaving the box saves). */
-function GasFund({ fund, isAdmin }: { fund: number | null; isAdmin: boolean }) {
-  const shown = fund == null ? "" : String(fund);
-  const [text, setText] = useState(shown);
-  const [prev, setPrev] = useState(shown);
-  const [state, setState] = useState<{ saving?: boolean; error?: string }>({});
-  if (prev !== shown) { setPrev(shown); setText(shown); } // a save (or another admin's) came back from the server
-  if (!isAdmin) return <span style={{ color: "var(--g-grey-600)" }}>Gas fund: <b style={{ color: "var(--g-grey-900)" }}>{fund == null ? "not set" : `$${fund.toFixed(2)}`}</b></span>;
-  const save = async () => {
-    if (text.trim() === shown) return;
+/** Beside Driver Statistics: the gas fund total, big, and the admins' note under it.
+ * Everyone sees both; admins edit them in place (leaving a box, or Enter on the amount,
+ * saves). The per-driver split stays in grey in the sheet. */
+export function GasFundPanel({ fund, note, isAdmin }: { fund: number | null; note: string | null; isAdmin: boolean }) {
+  const amount = fund == null ? "" : fund.toFixed(2);
+  return (
+    <section className="card space-y-4 lg:sticky lg:top-4" aria-label="Gas fund">
+      <div>
+        <div className="text-xs font-medium uppercase tracking-wide" style={{ color: "var(--g-grey-600)" }}>Gas fund</div>
+        {isAdmin
+          ? <Saved initial={amount} save={setGasFund}>
+              {(text, setText, done, cancel) => (
+                <span className="flex items-baseline gap-1 text-5xl font-light" style={{ color: "var(--g-green)" }}>
+                  $<input value={text} onChange={(e) => setText(e.target.value)} onBlur={done} inputMode="decimal" placeholder="0.00" aria-label="Gas fund in dollars"
+                    onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") cancel(); }}
+                    className="w-full min-w-0 rounded bg-transparent outline-none focus:ring-2" style={{ color: "inherit" }} />
+                </span>
+              )}
+            </Saved>
+          : <div className="text-5xl font-light" style={{ color: fund == null ? "var(--g-grey-600)" : "var(--g-green)" }}>{fund == null ? "Not set" : `$${amount}`}</div>}
+        <p className="mt-1 text-xs" style={{ color: "var(--g-grey-600)" }}>Each driver’s estimated share is in grey in the sheet — by times drove, and by distance drove.</p>
+      </div>
+      <div>
+        <div className="label">About this fund</div>
+        {isAdmin
+          ? <Saved initial={note ?? ""} save={setGasFundNote}>
+              {(text, setText, done) => (
+                <textarea value={text} onChange={(e) => setText(e.target.value)} onBlur={done} rows={5} maxLength={2000}
+                  placeholder="e.g. How it’s split, and when it gets paid out." aria-label="About this fund" className="input text-sm" />
+              )}
+            </Saved>
+          : note
+            ? <p className="whitespace-pre-wrap text-sm">{note}</p>
+            : <p className="text-sm" style={{ color: "var(--g-grey-600)" }}>No description yet.</p>}
+      </div>
+    </section>
+  );
+}
+
+/** A value an admin edits in place and saves when they leave the box. */
+function Saved({ initial, save, children }: {
+  initial: string; save: (v: string) => Promise<{ ok: true } | { error: string }>;
+  children: (text: string, setText: (v: string) => void, done: () => void, cancel: () => void) => ReactNode;
+}) {
+  const [text, setText] = useState(initial);
+  const [prev, setPrev] = useState(initial);
+  const [state, setState] = useState<{ saving?: boolean; saved?: boolean; error?: string }>({});
+  if (prev !== initial) { setPrev(initial); setText(initial); } // a save (or another admin's) came back from the server
+  const done = async () => {
+    if (text.trim() === initial.trim()) return;
     setState({ saving: true });
-    const res = await setGasFund(text).catch(() => ({ error: "Couldn’t save — try again." }));
-    setState("error" in res ? { error: res.error } : {});
+    const res = await save(text).catch(() => ({ error: "Couldn’t save — try again." }));
+    setState("error" in res ? { error: res.error } : { saved: true });
   };
   return (
-    <span className="flex items-center gap-1" style={{ color: "var(--g-grey-600)" }}>
-      <label className="flex items-center gap-1">
-        Gas fund
-        <span className="flex items-center rounded border bg-white px-1.5 py-0.5" style={{ borderColor: "var(--g-grey-300)" }}>
-          $<input value={text} onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") setText(shown); }}
-            inputMode="decimal" placeholder="0.00" aria-label="Gas fund in dollars" className="w-20 bg-transparent text-xs outline-none" style={{ color: "var(--g-grey-900)" }} />
-        </span>
-      </label>
-      {state.saving && <span>Saving…</span>}
-      {state.error && <span style={{ color: "var(--g-red)" }}>{state.error}</span>}
-    </span>
+    <>
+      {children(text, setText, done, () => setText(initial))}
+      <div className="h-4 text-xs" role="status" style={{ color: state.error ? "var(--g-red)" : "var(--g-grey-600)" }}>
+        {state.saving ? "Saving…" : state.error ?? (state.saved ? "Saved" : "")}
+      </div>
+    </>
   );
 }

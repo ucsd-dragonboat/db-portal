@@ -126,6 +126,8 @@ export type Organization = {
   demo_expires_at: string | null;
   /** Statistics → Driver Statistics: the gas fund split by share of drives (migration 0045). */
   gas_fund: number | null;
+  /** The admins' note shown under the gas fund (migration 0046). */
+  gas_fund_note: string | null;
   created_by: string | null;
   created_at: string;
 };
@@ -395,7 +397,7 @@ export type Database = {
       };
       organizations: {
         Row: Row<Organization>;
-        Insert: Insert<Organization, "id" | "member_cap" | "is_demo" | "demo_expires_at" | "gas_fund" | "created_by" | "created_at">;
+        Insert: Insert<Organization, "id" | "member_cap" | "is_demo" | "demo_expires_at" | "gas_fund" | "gas_fund_note" | "created_by" | "created_at">;
         Update: Partial<Organization>;
         Relationships: [];
       };
