@@ -480,6 +480,19 @@ export async function setGasFund(raw: string): Promise<{ ok: true } | { error: s
   return { ok: true };
 }
 
+/** Statistics → Driver Statistics: the note under the gas fund. Blank clears it. */
+export async function setGasFundNote(raw: string): Promise<{ ok: true } | { error: string }> {
+  const { org } = await requireAdmin();
+  const note = String(raw ?? "").trim();
+  if (note.length > 2000) return { error: "Keep the note under 2,000 characters." };
+  const supabase = await createClient();
+  const { error } = await supabase.from("organizations").update({ gas_fund_note: note || null }).eq("id", org.id);
+  if (error) return { error: error.message.includes("gas_fund_note") ? "Run migration 0046_gas_fund_note.sql first" : error.message };
+  expireOrg(org.id);
+  revalidatePath("/statistics");
+  return { ok: true };
+}
+
 export async function removePending(fd: FormData) {
   const { org } = await requireAdmin();
   const supabase = await createClient();
