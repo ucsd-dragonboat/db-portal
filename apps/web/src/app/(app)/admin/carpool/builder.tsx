@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import {
   addDriverToDirSet, buildRidesGrid, buildRidesSheet, carRoutePoints, discrepancies, groupNeedsRide,
   locationKey, mirrorDirSet, movedRiders, placeInDirSet, reconcileDirSet, removeCarFromDirSet,
-  removeFromDirSet, upgradeCarpoolData,
+  removeFromDirSet, upgradeCarpoolData, seatRows, type GuestCol, type PlaceTarget,
   DIRS, driversIn, matchKeyword, moveCar, spotOf, swapDriver, formChanges, formRole, revertAll, revertChange, ridersIn, roleIn, setRole,
   type CarpoolDataV2, type CarpoolGuest, type Destination, type FormChange, type FormRides, type MatchText, type OsrmRoute, type RideRole, type Rider,
   DEFAULT_SHEET_COLORS, sheetColors, textOn, type SheetColorKey,
@@ -18,6 +18,7 @@ import { CarGrid, DiyRow, parseDrag, type DirKey, type GridHandlers } from "./ca
 import { DiscrepancyTracker, FunFactPanel, NotesPanel, TotalPanel, type DiffChip } from "./side-panels";
 import { GuestsPanel, OriginsPanel, SheetImportButton, type OriginRow } from "./guest-panels";
 import { findOrigin } from "./sheet-import-actions";
+import { SheetNavProvider, type SheetOps } from "./sheet-nav";
 
 const RouteMap = dynamic(() => import("@/components/route-map"), { ssr: false });
 
@@ -59,7 +60,33 @@ export default function CarpoolBuilder({ eventId, carpoolId, initialName, destin
     };
   }, [saved, form, riders, pickupNames]);
 
-  const [data, setData] = useState<CarpoolDataV2>(initial);
+  const [data, setDataRaw] = useState<CarpoolDataV2>(initial);
+  // Undo / redo (Ctrl/⌘ Z, Shift+Z / Y): every layout change records the state before
+  // it. Changes made in one go (a paste, a multi-cell delete) share a batch token and
+  // undo together. Registering someone / removing their RSVP is saved on the server at
+  // once, so its entry carries a `side` that undoes / redoes that too.
+  type Side = { undo: () => Promise<unknown>; redo: () => Promise<unknown> };
+  const hist = useRef<{ undo: { data: CarpoolDataV2; side?: Side }[]; redo: { data: CarpoolDataV2; side?: Side }[]; last: object | null }>({ undo: [], redo: [], last: null });
+  const batch = useRef<object | null>(null);
+  const dataRef = useRef(data);
+  useEffect(() => { dataRef.current = data; });
+  const setData = useCallback((u: CarpoolDataV2 | ((s: CarpoolDataV2) => CarpoolDataV2), side?: Side) => {
+    const token = batch.current ?? {};
+    setDataRaw((prev) => {
+      const next = typeof u === "function" ? u(prev) : u;
+      const H = hist.current;
+      // (Strict Mode runs this twice with the same token — recorded once.)
+      if ((next !== prev || side) && H.last !== token) {
+        H.undo.push({ data: prev, side });
+        if (H.undo.length > 200) H.undo.shift();
+        H.redo = [];
+        H.last = token;
+      }
+      return next;
+    });
+  }, []);
+  /** Run several changes as one undo step. */
+  const batched = (f: () => void) => { batch.current = {}; try { f(); } finally { batch.current = null; } };
   const [name, setName] = useState(initialName);
   // Whether members can see this layout — Copy for Sheets saves without changing it.
   const [published, setPublished] = useState(saved?.published ?? false);
@@ -156,6 +183,99 @@ export default function CarpoolBuilder({ eventId, carpoolId, initialName, destin
       const oldRole: RideRole = r.oldDriverSpot === "driver" ? "driver" : r.oldDriverSpot === "diy" ? "diy" : "rider";
       return setRole(setRole({ ...s, [dir]: r.dir }, dir, riderId, "driver", form), dir, r.oldDriverId, oldRole, form);
     }),
+    // A name typed/pasted that matches nobody becomes a write-in guest, seated right there.
+    writeIn: (dir, at, name) => setData((s) => {
+      const id = `x:${Math.random().toString(36).slice(2, 9)}`;
+      const prefix = dir === "going" ? "g" : "b";
+      const inBand = (carId: string) => (s[dir].onCampus.some((c) => c.id === carId) ? "onCampus" : "offCampus");
+      const col: GuestCol = at.kind === "diy" ? "diy" : at.kind === "car" ? inBand(at.carId) : "drivers";
+      const next = { ...s, guests: [...s.guests, { id, name, col }] };
+      if (at.kind === "car" || at.kind === "diy") {
+        const r = placeInDirSet(next[dir], at, id);
+        if (r.error === "full") { setMsg("Car is full"); return s; }
+        return { ...next, [dir]: r.dir };
+      }
+      if (at.kind === "newCar") return { ...next, [dir]: addDriverToDirSet(next[dir], at.band, id, 5, prefix) };
+      const r = swapDriver(next[dir], at.carId, id, prefix);
+      if (!r) return s;
+      const oldRole: RideRole = r.oldDriverSpot === "driver" ? "driver" : r.oldDriverSpot === "diy" ? "diy" : "rider";
+      return setRole({ ...next, [dir]: r.dir }, dir, r.oldDriverId, oldRole, form);
+    }),
+  };
+
+  // ---- Google-Sheets keyboard ops (sheet-nav.tsx): cells are keyed "kind|dir|…" ----
+  const headerTok = useRef<object>({});
+  const carOf = (dir: DirKey, carId: string) => [...data[dir].onCampus, ...data[dir].offCampus].find((c) => c.id === carId);
+  const occupant = (key: string): string | null => {
+    const [kind, dir, a, b] = key.split("|") as [string, DirKey, string, string];
+    if (kind === "p") { const car = carOf(dir, a); return car ? seatRows(car, car.capacity - 1)[Number(b)] ?? null : null; }
+    if (kind === "y") return data[dir]?.diy[Number(a)] ?? null;
+    return null;
+  };
+  const byName = (text: string) => {
+    const t = text.trim().toLowerCase();
+    return Object.values(effRiders).find((r) => r.name.trim().toLowerCase() === t)?.id ?? null;
+  };
+  const clearCell = (key: string) => {
+    const [kind, dir, a] = key.split("|") as [string, DirKey, string];
+    const who = occupant(key);
+    if ((kind === "p" || kind === "y") && who) h.unseat(dir, who);
+    else if (kind === "d") h.removeCar(dir, a);
+    else if (kind === "m") h.setComment(dir, a, "");
+  };
+  const fillCell = (key: string, text: string) => {
+    const [kind, dir, a, b] = key.split("|") as [string, DirKey, string, string];
+    if (kind === "m") { h.setComment(dir, a, text.slice(0, 500)); return; }
+    if (kind === "a") { // TOTAL "+ add": a team member not going yet registers; anyone else is a write-in
+      const col = dir as unknown as GuestCol;
+      const m = addable.find((o) => o.name.trim().toLowerCase() === text.toLowerCase());
+      if (m) void register(col, m.id); else addGuest(col, text);
+      return;
+    }
+    if (!text) { clearCell(key); return; }
+    const id = byName(text);
+    const who = occupant(key);
+    if (who && who === id) return;
+    if (who) h.unseat(dir, who);
+    if (kind === "p") {
+      const target: PlaceTarget = { kind: "car", carId: a, row: Number(b) };
+      if (id) h.place(dir, target, id); else h.writeIn(dir, target, text);
+    } else if (kind === "y") {
+      if (id) h.place(dir, { kind: "diy" }, id); else h.writeIn(dir, { kind: "diy" }, text);
+    } else if (kind === "d") {
+      if (id) h.swapDriver(dir, a, id); else h.writeIn(dir, { kind: "driver", carId: a }, text);
+    } else if (kind === "e") {
+      const band = a as "onCampus" | "offCampus";
+      if (id) h.addDriver(dir, band, id); else h.writeIn(dir, { kind: "newCar", band }, text);
+    }
+  };
+  const undo = () => {
+    const H = hist.current, e = H.undo.pop();
+    if (!e) { setMsg("Nothing to undo"); return; }
+    H.redo.push({ data: dataRef.current, side: e.side });
+    H.last = null;
+    setDataRaw(e.data);
+    if (e.side) void e.side.undo().then(() => router.refresh());
+  };
+  const redo = () => {
+    const H = hist.current, e = H.redo.pop();
+    if (!e) return;
+    H.undo.push({ data: dataRef.current, side: e.side });
+    H.last = null;
+    setDataRaw(e.data);
+    if (e.side) void e.side.redo().then(() => router.refresh());
+  };
+  const sheetOps: SheetOps = {
+    clear: (keys) => batched(() => {
+      // Occupants first: clearing a DIY cell shifts the ones after it.
+      const who = keys.map((k) => ({ k, who: occupant(k) }));
+      for (const { k, who: w } of who) {
+        const [kind, dir] = k.split("|") as [string, DirKey];
+        if ((kind === "p" || kind === "y") && w) h.unseat(dir, w); else if (kind !== "p" && kind !== "y") clearCell(k);
+      }
+    }),
+    paste: (pairs) => batched(() => { for (const p of pairs) fillCell(p.key, p.text); }),
+    undo, redo,
   };
   const unseatDrop = (payload: string) => {
     const { kind, id, origin } = parseDrag(payload);
@@ -205,10 +325,10 @@ export default function CarpoolBuilder({ eventId, carpoolId, initialName, destin
     if ("error" in r) { setMsg(r.error); return r; }
     if ("needSpot" in r) return r;
     const cap = r.capacity;
-    if (cap != null) {
-      const band = matchKeyword(r.name, data.collegeKeywords) ? "onCampus" : "offCampus";
-      setData((s) => ({ ...s, going: addDriverToDirSet(s.going, band, id, cap, "g"), back: addDriverToDirSet(s.back, band, id, cap, "b") }));
-    }
+    const band = matchKeyword(r.name, data.collegeKeywords) ? "onCampus" : "offCampus";
+    // One undo step: takes the RSVP back off (and the car); redo registers them again.
+    setData((s) => (cap == null ? s : { ...s, going: addDriverToDirSet(s.going, band, id, cap, "g"), back: addDriverToDirSet(s.back, band, id, cap, "b") }),
+      { undo: () => unregisterFromDay(eventId, id), redo: () => registerForDay(eventId, id, col, spot) });
     setMsg(`Registered ${r.name} for this day (${col === "drivers" ? "driving" : col === "diy" ? "DIY" : col === "onCampus" ? "needs a ride, on campus" : "needs a ride, off campus"})`);
     router.refresh();
     return r;
@@ -216,13 +336,19 @@ export default function CarpoolBuilder({ eventId, carpoolId, initialName, destin
   const unregister = async (id: string) => {
     const who = riders[id]?.name ?? "them";
     if (!confirm(`Remove ${who}'s RSVP for this day? They'll no longer be marked as going.`)) return;
+    // How they were registered, so undo can register them the same way.
+    const col: GuestCol = drivers.some((d) => d.id === id) ? "drivers" : needsRide.includes(id) ? (campusSpots[id] ? "onCampus" : "offCampus") : "diy";
     const r = await unregisterFromDay(eventId, id);
     if ("error" in r) { setMsg(r.error); return; }
+    const side: Side = {
+      undo: async () => { const back = await registerForDay(eventId, id, col); if ("needSpot" in back) await registerForDay(eventId, id, "offCampus"); },
+      redo: () => unregisterFromDay(eventId, id),
+    };
     // Out of this layout too (their car goes; its passengers become unplaced).
     setData((s) => DIRS.reduce((acc, dir) => {
       const spot = spotOf(acc[dir], id);
       return { ...acc, [dir]: spot.kind === "driver" ? removeCarFromDirSet(acc[dir], spot.carId) : removeFromDirSet(acc[dir], id) };
-    }, s));
+    }, s), side);
     setMsg(`Removed ${who}'s RSVP`);
     router.refresh();
   };
@@ -511,12 +637,14 @@ export default function CarpoolBuilder({ eventId, carpoolId, initialName, destin
           }} />
       )}
       <div className="-mx-4 overflow-x-auto px-4 pb-2 md:-mx-6 md:px-6" style={{ background: "#fff" }}>
+        <SheetNavProvider ops={sheetOps}>
         <div className="w-max">
           <div className="flex items-start">
             {/* banner + grids + TOTAL (the banner spans both, like rows 1-2 of the sheet) */}
             <div>
               <div className="relative">
-                <input value={data.header} onChange={(e) => setData((s) => ({ ...s, header: e.target.value }))}
+                <input value={data.header} onFocus={() => { headerTok.current = {}; }}
+                  onChange={(e) => { const v = e.target.value; batch.current = headerTok.current; setData((s) => ({ ...s, header: v })); batch.current = null; }}
                   className="w-full px-3 py-1.5 text-center text-[18px] font-medium outline-none" style={{ background: colors.banner, color: textOn(colors.banner) }} />
                 <button type="button" onClick={(e) => pickColor("banner", e)} title="Banner colour" aria-label="Banner colour"
                   className="absolute right-1.5 top-1/2 h-4 w-4 -translate-y-1/2 rounded-full" style={{ background: colors.banner, border: `2px solid ${textOn(colors.banner)}` }} />
@@ -563,6 +691,7 @@ export default function CarpoolBuilder({ eventId, carpoolId, initialName, destin
               onPickQuestion={(id) => setData((s) => ({ ...s, funFactQuestionId: id }))} />
           </div>
         </div>
+        </SheetNavProvider>
       </div>
     </div>
     </SheetColorsProvider>

@@ -4,6 +4,7 @@ import type { Car, DirSet, PlaceTarget, Rider } from "@db/carpool";
 import NameCell, { type NameOption } from "./name-cell";
 import { seatRows, textOn } from "@db/carpool";
 import { colorBar, useSheetColors } from "./sheet-colors";
+import { SheetCell } from "./sheet-nav";
 
 export type DirKey = "going" | "back";
 
@@ -22,6 +23,9 @@ export type GridHandlers = {
   /** Someone dropped on a car's driver cell takes it over; the old driver takes their spot. */
   swapDriver: (dir: DirKey, carId: string, riderId: string) => void;
   setComment: (dir: DirKey, carId: string, comment: string) => void;
+  /** A typed/pasted name that matches nobody: becomes a write-in, seated there (a car
+   * cell, DIY, an empty Driver cell = their own car, or a car's Driver cell = takes it over). */
+  writeIn: (dir: DirKey, at: PlaceTarget | { kind: "newCar"; band: "onCampus" | "offCampus" } | { kind: "driver"; carId: string }, name: string) => void;
 };
 
 // Exact colors from the team's Google Sheets template.
@@ -29,6 +33,8 @@ export const SHEET = {
   grid: "#e0e0e0", banner: "#2f2f2f", direction: "#e80b0b", band: "#ffefbf", bandBack: "#ffeebf",
   driver: "#fecccc", filler: "#d9d9d9", diy: "#d6ccfe", sep: "#666666", warn: "#ff7c3a",
 };
+/** Most car columns side by side before the band wraps to a new block of rows. */
+const MAX_COLS = 9;
 const cellBorder = { borderRight: `1px solid ${SHEET.grid}`, borderBottom: `1px solid ${SHEET.grid}` };
 
 const opt = (riders: Record<string, Rider>, id: string): NameOption => ({ id, name: riders[id]?.name ?? "?" });
@@ -50,8 +56,8 @@ function dropOnDriver(dir: DirKey, band: "onCampus" | "offCampus", car: Car, pay
   else if (kind === "rider" && id) h.swapDriver(dir, car.id, id);
 }
 
-function CarColumn({ dir, band, car, riders, options, rows, h, highlight }: {
-  dir: DirKey; band: "onCampus" | "offCampus"; car: Car; riders: Record<string, Rider>; options: NameOption[]; rows: number; h: GridHandlers;
+function CarColumn({ dir, band, car, riders, options, driverOptions, rows, h, highlight }: {
+  dir: DirKey; band: "onCampus" | "offCampus"; car: Car; riders: Record<string, Rider>; options: NameOption[]; driverOptions: NameOption[]; rows: number; h: GridHandlers;
   /** Passengers shown light blue (off-campus people in an on-campus car). */
   highlight?: Set<string>;
 }) {
@@ -64,7 +70,10 @@ function CarColumn({ dir, band, car, riders, options, rows, h, highlight }: {
   const layout = seatRows(car, seats);
   return (
     <div className="shrink-0" style={{ width: cols * 100, outline: wide ? "2px solid #000" : undefined, outlineOffset: -1, zIndex: wide ? 1 : undefined }}>
-      <div className="group flex h-[22px] items-center gap-0.5 px-1 text-[13px]" style={{ background: ctx.c.driver, color: textOn(ctx.c.driver), ...cellBorder }}
+      <SheetCell ck={`d|${dir}|${car.id}`} text={riders[car.driverId]?.name ?? ""}
+        className="group flex h-[22px] cursor-cell items-center gap-0.5 px-1 text-[13px]" style={{ background: ctx.c.driver, color: textOn(ctx.c.driver), ...cellBorder }}
+        edit={{ kind: "name", options: driverOptions, onPick: (id) => h.swapDriver(dir, car.id, id), onClear: () => h.removeCar(dir, car.id),
+          onFree: (n) => h.writeIn(dir, { kind: "driver", carId: car.id }, n) }}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => { e.preventDefault(); dropOnDriver(dir, band, car, e.dataTransfer.getData("text/plain"), h); }}>
         <span draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", `car:${car.id}:${dir}`)}
@@ -78,17 +87,18 @@ function CarColumn({ dir, band, car, riders, options, rows, h, highlight }: {
           {car.locked ? "🔒" : "🔓"}
         </button>
         <button type="button" onClick={() => h.removeCar(dir, car.id)} tabIndex={-1} className="hidden text-[11px] text-black/40 hover:text-red-700 group-hover:inline" title="Remove this car (passengers become unplaced)">✕</button>
-      </div>
+      </SheetCell>
       <div className="grid" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
         {cells.map((i) => {
-          if (i >= seats) return <NameCell key={i} value={null} options={[]} onPick={() => {}} disabled />;
+          if (i >= seats) return <NameCell key={i} ck={`p|${dir}|${car.id}|${i}`} value={null} options={[]} onPick={() => {}} disabled />;
           const pid = layout[i] ?? null;
           return (
-            <NameCell key={i}
+            <NameCell key={i} ck={`p|${dir}|${car.id}|${i}`}
               value={pid ? opt(riders, pid) : null}
               options={options}
               onPick={(id) => h.place(dir, { kind: "car", carId: car.id, row: i }, id)}
               onClear={pid ? () => h.unseat(dir, pid) : undefined}
+              onFree={(n) => h.writeIn(dir, { kind: "car", carId: car.id, row: i }, n)}
               dragPayload={pid ? `rider:${pid}:${dir}` : undefined}
               onDropRider={(payload) => h.drop(dir, { kind: "car", carId: car.id, row: i }, payload)}
               highlightColor={pid && highlight?.has(pid) ? ctx.c.highlight : undefined}
@@ -96,22 +106,25 @@ function CarColumn({ dir, band, car, riders, options, rows, h, highlight }: {
           );
         })}
       </div>
-      <input value={car.comment ?? ""} onChange={(e) => h.setComment(dir, car.id, e.target.value)} maxLength={500}
-        placeholder="comment" title={car.comment || "A note for this car — copied with the rides"}
-        className="block h-[22px] w-full bg-white px-1 text-[12px] italic outline-none placeholder:text-black/25 focus:bg-[#fffbe6]" style={cellBorder} />
+      <SheetCell ck={`m|${dir}|${car.id}`} text={car.comment ?? ""} title={car.comment || "A note for this car — copied with the rides (type to write one)"}
+        edit={{ kind: "text", onCommit: (t) => h.setComment(dir, car.id, t.trim()), maxLength: 500 }}
+        className="flex h-[22px] w-full cursor-cell items-center overflow-hidden whitespace-nowrap bg-white px-1 text-[12px] italic" style={cellBorder}>
+        {car.comment || <span className="text-black/25">comment</span>}
+      </SheetCell>
     </div>
   );
 }
 
 /** An empty spreadsheet column: typeable pink Driver cell (creates the car) over
  * blank white cells — so the band always looks like the sheet's empty grid. */
-function EmptyColumn({ dir, band, driverOptions, rows, h }: {
-  dir: DirKey; band: "onCampus" | "offCampus"; driverOptions: NameOption[]; rows: number; h: GridHandlers;
+function EmptyColumn({ dir, band, index, driverOptions, rows, h }: {
+  dir: DirKey; band: "onCampus" | "offCampus"; index: number; driverOptions: NameOption[]; rows: number; h: GridHandlers;
 }) {
   const { c } = useSheetColors();
   return (
     <div className="w-[100px] shrink-0">
-      <NameCell value={null} options={driverOptions} onPick={(id) => h.addDriver(dir, band, id)}
+      <NameCell ck={`e|${dir}|${band}|${index}`} value={null} options={driverOptions} onPick={(id) => h.addDriver(dir, band, id)}
+        onFree={(n) => h.writeIn(dir, { kind: "newCar", band }, n)}
         onDropRider={(payload) => {
           const { kind: k, id, origin } = parseDrag(payload);
           if (k === "rider") h.addDriver(dir, band, id);
@@ -132,9 +145,19 @@ export function CarGrid({ dir, band, label, directionLabel, cars, riders, option
   /** Off-campus people: light blue when they're a passenger here (on-campus band only). */
   highlight?: Set<string>;
 }) {
-  const rows = Math.max(4, ...cars.map((c) => Math.ceil((c.capacity - 1) / (c.capacity - 1 > 4 ? 2 : 1))));
-  const usedCols = cars.reduce((n, c) => n + (c.capacity - 1 > 4 ? 2 : 1), 0);
-  const emptyCols = Math.max(1, 6 - usedCols); // pad to ≥6 columns like the sheet, always ≥1 open
+  // Cars fill left to right, at most MAX_COLS columns (a 5+ seat car takes two); then a
+  // new block of rows starts underneath, like adding rows to the sheet. The last block
+  // is padded with empty typeable columns — always at least one open.
+  const width = (c: Car) => (c.capacity - 1 > 4 ? 2 : 1);
+  const blocks: Car[][] = [[]];
+  let used = 0;
+  for (const c of cars) {
+    if (used + width(c) > MAX_COLS && blocks.at(-1)!.length) { blocks.push([]); used = 0; }
+    blocks.at(-1)!.push(c);
+    used += width(c);
+  }
+  if (used >= MAX_COLS) { blocks.push([]); used = 0; }
+  const emptyCols = MAX_COLS - used;
   const ctx = useSheetColors();
   const bandKey = dir === "back" ? "bandBack" : "band";
   return (
@@ -145,15 +168,24 @@ export function CarGrid({ dir, band, label, directionLabel, cars, riders, option
           : <div className="h-[22px] w-20 shrink-0 bg-white" style={cellBorder} />}
         <div {...colorBar(ctx, bandKey)} className="flex h-[22px] flex-1 items-center justify-center font-medium" style={{ ...colorBar(ctx, bandKey).style, ...cellBorder }}>{label}</div>
       </div>
-      <div className="flex">
-        <div className="w-20 shrink-0">
-          <div {...colorBar(ctx, "driver")} className="flex h-[22px] items-center px-1" style={{ ...colorBar(ctx, "driver").style, ...cellBorder }}>Driver</div>
-          <div {...colorBar(ctx, "filler")} style={{ ...colorBar(ctx, "filler").style, height: rows * 22, ...cellBorder }} />
-          <div {...colorBar(ctx, "filler")} className="flex h-[22px] items-center px-1 text-[12px] italic" style={{ ...colorBar(ctx, "filler").style, ...cellBorder }}>Comment</div>
-        </div>
-        {cars.map((c) => <CarColumn key={c.id} dir={dir} band={band} car={c} riders={riders} options={options} rows={rows} h={h} highlight={band === "onCampus" ? highlight : undefined} />)}
-        {Array.from({ length: emptyCols }, (_, i) => <EmptyColumn key={`e${i}`} dir={dir} band={band} driverOptions={driverOptions} rows={rows} h={h} />)}
-      </div>
+      {blocks.map((block, bi) => {
+        const last = bi === blocks.length - 1;
+        const rows = Math.max(4, ...block.map((c) => Math.ceil((c.capacity - 1) / width(c))));
+        return (
+          <div key={bi} className="flex">
+            <div className="w-20 shrink-0">
+              <div {...colorBar(ctx, "driver")} className="flex h-[22px] items-center px-1" style={{ ...colorBar(ctx, "driver").style, ...cellBorder }}>Driver</div>
+              <div {...colorBar(ctx, "filler")} style={{ ...colorBar(ctx, "filler").style, height: rows * 22, ...cellBorder }} />
+              <div {...colorBar(ctx, "filler")} className="flex h-[22px] items-center px-1 text-[12px] italic" style={{ ...colorBar(ctx, "filler").style, ...cellBorder }}>Comment</div>
+            </div>
+            {block.map((c) => <CarColumn key={c.id} dir={dir} band={band} car={c} riders={riders} options={options} driverOptions={driverOptions} rows={rows} h={h} highlight={band === "onCampus" ? highlight : undefined} />)}
+            {last && Array.from({ length: emptyCols }, (_, i) => <EmptyColumn key={`e${i}`} dir={dir} band={band} index={i} driverOptions={driverOptions} rows={rows} h={h} />)}
+            {!last && Array.from({ length: MAX_COLS - block.reduce((n, c) => n + width(c), 0) }, (_, i) => (
+              <div key={`f${i}`} className="w-[100px] shrink-0" style={{ background: "#fff" }} />
+            ))}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -173,13 +205,16 @@ export function DiyRow({ dir, dirSet, riders, options, h }: {
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => { e.preventDefault(); h.drop(dir, { kind: "diy" }, e.dataTransfer.getData("text/plain")); }}>
         <div {...colorBar(ctx, "filler")} className="w-20 shrink-0 self-stretch" style={{ ...colorBar(ctx, "filler").style, ...cellBorder }} />
-        {dirSet.diy.map((pid) => (
-          <NameCell key={pid} value={opt(riders, pid)} options={[]} onPick={() => {}}
+        {dirSet.diy.map((pid, i) => (
+          <NameCell key={pid} ck={`y|${dir}|${i}`} value={opt(riders, pid)} options={options}
+            onPick={(id) => { h.unseat(dir, pid); h.place(dir, { kind: "diy" }, id); }}
+            onFree={(n) => { h.unseat(dir, pid); h.writeIn(dir, { kind: "diy" }, n); }}
             onClear={() => h.unseat(dir, pid)} dragPayload={`rider:${pid}:${dir}`} className="w-[100px]" />
         ))}
         {/* pad with typeable cells so the row reads like the sheet's empty grid */}
         {Array.from({ length: Math.max(1, 6 - dirSet.diy.length) }, (_, i) => (
-          <NameCell key={`e${i}`} value={null} options={options} onPick={(id) => h.place(dir, { kind: "diy" }, id)}
+          <NameCell key={`e${i}`} ck={`y|${dir}|${dirSet.diy.length + i}`} value={null} options={options} onPick={(id) => h.place(dir, { kind: "diy" }, id)}
+            onFree={(n) => h.writeIn(dir, { kind: "diy" }, n)}
             onDropRider={(payload) => h.drop(dir, { kind: "diy" }, payload)} className="w-[100px]" />
         ))}
       </div>
