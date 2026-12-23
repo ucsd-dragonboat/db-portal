@@ -11,7 +11,7 @@ import { gasPayouts } from "@db/carpool";
 import DataSheet, { type SheetEdit } from "@/components/data-sheet";
 import type { SheetColumn } from "@/lib/sheet-view";
 import { isStatKey, kmTo, parseStat, toKm, type DistanceUnit, type StatKey } from "@/lib/stat-cells";
-import { setGasFund, setGasFundNote, updateStatCells } from "../admin/actions";
+import { recountDrives, setGasFund, setGasFundNote, updateStatCells } from "../admin/actions";
 import DrivesInfo from "./drives-info";
 
 export type StatRow = {
@@ -192,5 +192,27 @@ function Saved({ initial, save, children }: {
         {state.saving ? "Saving…" : state.error ?? (state.saved ? "Saved" : "")}
       </div>
     </>
+  );
+}
+
+/** Admins: add the drives missing from past published carpools (empty cars, days with
+ * no location) — the ones already counted stay as they are, so it's safe to re-run. */
+export function RecountDrives() {
+  const [state, setState] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs" style={{ color: "var(--g-grey-600)" }}>
+      <button type="button" className="btn-text py-1 text-xs" disabled={busy}
+        onClick={async () => {
+          setBusy(true); setState("Recounting… (routes each missing drive, can take a minute)");
+          const r = await recountDrives();
+          setBusy(false);
+          setState("error" in r ? r.error
+            : `${r.added ? `Added ${r.added} drive${r.added === 1 ? "" : "s"}` : "Already up to date"}${r.failed ? ` · ${r.failed} couldn’t be routed right now — recount again later` : ""}`);
+        }}>
+        Recount from published carpools
+      </button>
+      {state && <span>{state}</span>}
+    </div>
   );
 }

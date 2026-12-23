@@ -16,9 +16,9 @@ describe('computeDriverStats', () => {
     expect(stats.d2).toEqual({ timesDriven: 1, milesDriven: 3, minutesDriven: 6 })
   })
 
-  it('does not count an empty car as driving people', () => {
-    const stats = computeDriverStats([trip('d1', [])])
-    expect(stats.d1).toBeUndefined()
+  it('counts a driver with an empty car (and an unmeasured 0 km drive)', () => {
+    const stats = computeDriverStats([trip('d1', []), trip('d1', ['p1'], 0, 0)])
+    expect(stats.d1).toEqual({ timesDriven: 2, milesDriven: 10, minutesDriven: 20 })
   })
 })
 
@@ -48,8 +48,8 @@ describe('drivesByEvent', () => {
     { eventId: 'e2', driverId: 'a', passengerIds: [], distanceKm: 5, durationMin: 10 },   // empty car
     { eventId: 'e2', driverId: 'b', passengerIds: ['a'], distanceKm: 5, durationMin: 10 },
   ]
-  it('counts drives per event, skipping empty cars', () => {
-    expect(drivesByEvent(trips)).toEqual({ a: { e1: 2, e2: 1 }, b: { e2: 1 } })
+  it('counts drives per event, empty cars included', () => {
+    expect(drivesByEvent(trips)).toEqual({ a: { e1: 2, e2: 2 }, b: { e2: 1 } })
   })
   it('adds up to timesDriven', () => {
     const stats = computeDriverStats(trips)
