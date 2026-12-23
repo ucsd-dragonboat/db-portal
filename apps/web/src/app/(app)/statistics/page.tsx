@@ -3,8 +3,11 @@ import { requireOrg } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import type { CarpoolTrip, Membership, Profile } from "@/lib/database.types";
 import { PairsView } from "./forms";
-import { DriverSheet, GasFundPanel, GeneralSheet, type StatRow } from "./stats-sheet";
+import { DriverSheet, GasFundPanel, GeneralSheet, RecountDrives, type StatRow } from "./stats-sheet";
 import StatTabs, { STAT_TABS, type StatTab } from "./tabs";
+
+// Recount routes every drive missing from past carpools (free servers, ~1/s).
+export const maxDuration = 60;
 
 export default async function StatisticsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const { tab: rawTab } = await searchParams;
@@ -66,7 +69,7 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
   const names = Object.fromEntries(roster.map((m) => [m.user_id, m.profile.full_name || m.profile.email]));
 
   const about: Record<StatTab, string> = {
-    general: "Attendance and driving totals for the whole team. Distance/minutes only count carpools published after this page shipped.",
+    general: "Attendance and driving totals for the whole team. Every driver in a published carpool counts, each way, passengers or not; days without a location add 0 distance.",
     drivers: "Everyone who has driven. The grey amounts are each driver’s estimated share of the gas fund — their part of the team’s times drove, and of its distance drove.",
     social: "Who has ridden in the same car, and how often.",
   };
@@ -84,7 +87,7 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
       {tab === "general" && <GeneralSheet rows={rows} orgId={org.id} isAdmin={isAdmin} />}
       {tab === "drivers" && (
         <div className="grid items-start gap-4 lg:grid-cols-2">
-          <div className="min-w-0"><DriverSheet rows={rows.filter((r) => r.drives > 0 || r.km > 0)} orgId={org.id} isAdmin={isAdmin} fund={org.gas_fund ?? null} /></div>
+          <div className="min-w-0 space-y-2">{isAdmin && <RecountDrives />}<DriverSheet rows={rows.filter((r) => r.drives > 0 || r.km > 0)} orgId={org.id} isAdmin={isAdmin} fund={org.gas_fund ?? null} /></div>
           <GasFundPanel fund={org.gas_fund ?? null} note={org.gas_fund_note ?? null} isAdmin={isAdmin} />
         </div>
       )}

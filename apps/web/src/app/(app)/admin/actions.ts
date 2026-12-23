@@ -11,6 +11,7 @@ import { expireOrg, expireUser } from "@/lib/session-cache";
 import { createClient } from "@/lib/supabase/server";
 import { cleanHtml } from "@/lib/html";
 import { disconnectGoogle } from "@/lib/google-sheets";
+import { backfillCarpoolTrips } from "@/lib/carpool-trips";
 import { createTeamCalendar, disconnectTeamCalendar, linkExistingCalendar, removeEventFromGoogle, syncBirthdaysToGoogle, syncEventToGoogle, syncTeamCalendarNow } from "@/lib/google-calendar";
 import { notifyEventPosted } from "@/lib/notifications";
 import { syncSheetsForMember } from "@/lib/sheet-sync";
@@ -491,6 +492,19 @@ export async function setGasFundNote(raw: string): Promise<{ ok: true } | { erro
   expireOrg(org.id);
   revalidatePath("/statistics");
   return { ok: true };
+}
+
+/** Statistics → Driver Statistics "Recount": records the drives missing from every
+ * published carpool (empty cars, days with no location) under the current rule. */
+export async function recountDrives(): Promise<{ ok: true; added: number; failed: number } | { error: string }> {
+  const { org } = await requireAdmin();
+  try {
+    const r = await backfillCarpoolTrips(org.id);
+    revalidatePath("/statistics");
+    return { ok: true, ...r };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Recount failed" };
+  }
 }
 
 export async function removePending(fd: FormData) {
