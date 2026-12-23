@@ -2,7 +2,7 @@
 
 import type { Car, DirSet, PlaceTarget, Rider } from "@db/carpool";
 import NameCell, { type NameOption } from "./name-cell";
-import { textOn } from "@db/carpool";
+import { seatRows, textOn } from "@db/carpool";
 import { colorBar, useSheetColors } from "./sheet-colors";
 
 export type DirKey = "going" | "back";
@@ -60,6 +60,8 @@ function CarColumn({ dir, band, car, riders, options, rows, h, highlight }: {
   const wide = seats > 4;
   const cols = wide ? 2 : 1;
   const cells = Array.from({ length: rows * cols }, (_, i) => i);
+  // Who sits in which passenger cell: people stay in the cell they were dropped into.
+  const layout = seatRows(car, seats);
   return (
     <div className="shrink-0" style={{ width: cols * 100, outline: wide ? "2px solid #000" : undefined, outlineOffset: -1, zIndex: wide ? 1 : undefined }}>
       <div className="group flex h-[22px] items-center gap-0.5 px-1 text-[13px]" style={{ background: ctx.c.driver, color: textOn(ctx.c.driver), ...cellBorder }}
@@ -80,15 +82,15 @@ function CarColumn({ dir, band, car, riders, options, rows, h, highlight }: {
       <div className="grid" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
         {cells.map((i) => {
           if (i >= seats) return <NameCell key={i} value={null} options={[]} onPick={() => {}} disabled />;
-          const pid = car.passengerIds[i] ?? null;
+          const pid = layout[i] ?? null;
           return (
             <NameCell key={i}
               value={pid ? opt(riders, pid) : null}
               options={options}
-              onPick={(id) => h.place(dir, { kind: "car", carId: car.id }, id)}
+              onPick={(id) => h.place(dir, { kind: "car", carId: car.id, row: i }, id)}
               onClear={pid ? () => h.unseat(dir, pid) : undefined}
               dragPayload={pid ? `rider:${pid}:${dir}` : undefined}
-              onDropRider={(payload) => h.drop(dir, { kind: "car", carId: car.id }, payload)}
+              onDropRider={(payload) => h.drop(dir, { kind: "car", carId: car.id, row: i }, payload)}
               highlightColor={pid && highlight?.has(pid) ? ctx.c.highlight : undefined}
             />
           );

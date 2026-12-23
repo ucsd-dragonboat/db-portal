@@ -24,7 +24,7 @@ export function GuestsPanel({ guests, origins, roster, placedNote, onLink, onRem
   onRemove: (id: string) => void;
   importButton: React.ReactNode;
 }) {
-  const sorted = [...guests].sort((a, b) => a.name.localeCompare(b.name));
+  const sorted = guests; // in the order they were added, not A–Z
   const suggested = sorted.map((g) => ({ guestId: g.id, memberId: suggestMember(g.name, roster) })).filter((p): p is { guestId: string; memberId: string } => !!p.memberId);
   const suggestionOf = new Map(suggested.map((p) => [p.guestId, p.memberId]));
   const nameOf = new Map(roster.map((r) => [r.id, r.name]));
@@ -95,7 +95,8 @@ export function OriginsPanel({ rows, onSet, onReset }: {
     setBusy((b) => ({ ...b, [r.id]: true }));
     try { await onSet(r.id, text.trim()); } finally { setBusy((b) => ({ ...b, [r.id]: false })); }
   };
-  const sorted = [...rows].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "Driver" ? -1 : 1));
+  // Drivers first, then riders; each in sign-up order (not A–Z).
+  const sorted = [...rows.filter((r) => r.role === "Driver"), ...rows.filter((r) => r.role !== "Driver")];
   return (
     <div className="w-max text-[13px]" style={{ borderLeft: `1px solid ${GRID}`, borderTop: `1px solid ${GRID}` }}>
       <div className="flex font-bold" style={head}>

@@ -16,6 +16,7 @@
 
 import type { Car, CarpoolDataV2, DirSet } from './types'
 import { sheetColors, textOn } from './colors'
+import { seatRows } from './sheet'
 
 export const ERROR_NOTICE = 'IF YOU SEE AN ERROR ("I only have a ride there!") DM BLUM IMMEDIATELY'
 
@@ -103,7 +104,7 @@ export function buildRidesGrid(d: CarpoolDataV2, { nameOf, people, funFact, high
       for (const car of list) {
         const w = widthOf(car)
         set(driverRow, col, { v: nameOf(car.driverId), bg: C.driver, bold: true, ...(w > 1 ? { colspan: w } : {}), ...(car.driverId.startsWith('x:') ? {} : { driver: car.driverId }) })
-        car.passengerIds.forEach((id, k) => set(driverRow + 1 + Math.floor(k / w), col + (k % w),
+        seatRows(car, seatsOf(car)).forEach((id, k) => id && set(driverRow + 1 + Math.floor(k / w), col + (k % w),
           { v: nameOf(id), bg: which === 'onCampus' && highlight.has(id) ? C.highlight : C.white }))
         // Car comments ("6AM Time Trial", "LEAVE ASAP") on one row under the passengers.
         set(commentRow, col, { v: car.comment ?? '', bg: C.white, bold: true, ...(w > 1 ? { colspan: w } : {}) })

@@ -1,5 +1,5 @@
 // Snapshots each car's real route distance/duration into carpool_trips when a
-// carpool is published — the Statistics page's driving stats only ever read
+// carpool is saved or published — the Statistics page's driving stats only ever read
 // these rows, never call a routing service themselves (lib/routing.ts — free,
 // rate-limited servers).
 // Runs in the background via after() so publishing doesn't wait on routing.
@@ -64,11 +64,22 @@ async function tripRow(orgId: string, eventId: string, carpoolId: string, direct
 /** Replaces one layout's trips — other layouts on the same day keep theirs. */
 export async function recordCarpoolTrips(orgId: string, eventId: string, carpoolId: string, data: CarpoolDataV2): Promise<void> {
   const admin = createAdminClient();
-  const { destination, riders } = await loadDay(admin, orgId, eventId);
+  const [{ destination, riders }, { data: before }] = await Promise.all([
+    loadDay(admin, orgId, eventId),
+    admin.from("carpool_trips").select("direction, driver_id, passenger_ids, distance_km, duration_min").eq("carpool_id", carpoolId),
+  ]);
+  // A car whose driver and passengers haven't changed since the last save keeps its
+  // measured route — saving often doesn't re-hit the routing servers.
+  const key = (direction: string, driverId: string, passengerIds: string[]) => `${direction}|${driverId}|${[...passengerIds].sort().join(",")}`;
+  const known = new Map((before ?? []).filter((t) => t.distance_km > 0 || t.duration_min > 0)
+    .map((t) => [key(t.direction, t.driver_id, t.passenger_ids), t]));
   const rows: Row[] = [];
   let routed = 0, failed = 0;
   for (const { direction, car, passengerIds } of carsOf(data, riders)) {
-    const row = await tripRow(orgId, eventId, carpoolId, direction, car, passengerIds, riders, destination);
+    const prev = destination ? known.get(key(direction, car.driverId, passengerIds)) : undefined;
+    const row: Row | "failed" = prev
+      ? { org_id: orgId, event_id: eventId, carpool_id: carpoolId, direction, driver_id: car.driverId, passenger_ids: passengerIds, distance_km: prev.distance_km, duration_min: prev.duration_min }
+      : await tripRow(orgId, eventId, carpoolId, direction, car, passengerIds, riders, destination);
     if (row === "failed") { failed++; continue; } // no trip row for this car this publish
     if (row.distance_km > 0 || row.duration_min > 0) routed++;
     rows.push(row);

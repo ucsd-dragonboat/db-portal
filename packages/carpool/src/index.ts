@@ -21,6 +21,7 @@ export {
   upgradeCarpoolData,
   reconcileDirSet,
   placeInDirSet,
+  seatRows,
   removeFromDirSet,
   addDriverToDirSet,
   removeCarFromDirSet,
