@@ -12,6 +12,7 @@ import {
   reconcileDirSet,
   removeCarFromDirSet,
   removeFromDirSet,
+  seatRows,
   splitByCampus,
   upgradeCarpoolData,
 } from './sheet'
@@ -225,3 +226,29 @@ describe('car comments', () => {
   })
 })
 
+
+describe('passenger rows', () => {
+  const car = (passengerIds: string[], rows?: Record<string, number>): Car => ({ id: 'g:d', driverId: 'd', capacity: 5, passengerIds, ...(rows ? { rows } : {}) })
+  const dir = (c: Car): DirSet => ({ onCampus: [], offCampus: [c], diy: [] })
+  it('keeps a dropped passenger in the row they were dropped into', () => {
+    const r = placeInDirSet(dir(car([])), { kind: 'car', carId: 'g:d', row: 2 }, 'a')
+    expect(seatRows(r.dir.offCampus[0], 4)).toEqual([null, null, 'a', null])
+  })
+  it('does not move anyone else; an occupied cell sends the newcomer to the first free row', () => {
+    let d = placeInDirSet(dir(car(['a', 'b'])), { kind: 'car', carId: 'g:d', row: 3 }, 'c').dir
+    expect(seatRows(d.offCampus[0], 4)).toEqual(['a', 'b', null, 'c'])
+    d = placeInDirSet(d, { kind: 'car', carId: 'g:d', row: 0 }, 'e').dir
+    expect(seatRows(d.offCampus[0], 4)).toEqual(['a', 'b', 'e', 'c'])
+  })
+  it('without a row, packs into the first free cell; removing someone leaves the others put', () => {
+    let d = placeInDirSet(dir(car([])), { kind: 'car', carId: 'g:d', row: 1 }, 'a').dir
+    d = placeInDirSet(d, { kind: 'car', carId: 'g:d' }, 'b').dir
+    expect(seatRows(d.offCampus[0], 4)).toEqual(['b', 'a', null, null])
+    d = removeFromDirSet(d, 'b')
+    expect(seatRows(d.offCampus[0], 4)).toEqual([null, 'a', null, null])
+  })
+  it('survives a save (upgradeCarpoolData) and drops rows for people no longer in the car', () => {
+    const up = upgradeCarpoolData({ v: 2, going: { onCampus: [], offCampus: [car(['a'], { a: 2, gone: 1 })], diy: [] }, back: {} }, {})
+    expect(up.going.offCampus[0].rows).toEqual({ a: 2 })
+  })
+})

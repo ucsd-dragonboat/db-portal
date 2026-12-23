@@ -17,16 +17,16 @@ export async function attendeesForDays(
   if (!eventIds.length) return out;
   const { data } = await client
     .from("rsvps")
-    .select("event_id, profile:profiles(*)")
+    .select("event_id, profile:profiles!user_id(*)")
     .in("event_id", eventIds)
-    .eq("status", "yes");
+    .eq("status", "yes")
+    .order("updated_at"); // sign-up order, not A–Z
   for (const r of (data ?? []) as unknown as { event_id: string; profile: Profile | null }[]) {
     if (!r.profile) continue;
     const list = out.get(r.event_id);
     if (list) list.push(r.profile);
     else out.set(r.event_id, [r.profile]);
   }
-  for (const list of out.values()) list.sort((a, b) => (a.full_name || a.email).localeCompare(b.full_name || b.email));
   return out;
 }
 

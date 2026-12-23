@@ -109,7 +109,7 @@ export default async function AdminCarpoolPage({ searchParams }: { searchParams:
   const campusSpots: Record<string, string> = {};
   const [{ data: rs }, { data: layouts }, { data: pickups }, { data: formLinks }, runBy, queued, { data: savedLocs }, google, sheetLink, { data: members }] = await Promise.all([
     // Yes only — a Maybe isn't attending until they change it (see lib/attendees.ts).
-    supabase.from("rsvps").select("*, profile:profiles!user_id(*)").eq("event_id", event.id).eq("status", "yes"),
+    supabase.from("rsvps").select("*, profile:profiles!user_id(*)").eq("event_id", event.id).eq("status", "yes").order("updated_at"), // sign-up order
     supabase.from("carpools").select("*").eq("event_id", event.id).order("sort_order").order("created_at"),
     supabase.from("pickup_locations").select("*").eq("org_id", org.id),
     supabase.from("form_events").select("form:forms(id, questions)").eq("event_id", event.id),
@@ -174,15 +174,14 @@ export default async function AdminCarpoolPage({ searchParams }: { searchParams:
   // Every response to the form, not just people riding this day — so names come with them.
   const funFactAnswers: Record<string, { userId: string; name: string; text: string }[]> = {};
   if (forms.length) {
-    const { data: responses } = await supabase.from("form_responses").select("user_id, answers, profile:profiles!user_id(full_name, email)").in("form_id", forms.map((f) => f.id));
+    const { data: responses } = await supabase.from("form_responses").select("user_id, answers, profile:profiles!user_id(full_name, email)").in("form_id", forms.map((f) => f.id)).order("submitted_at");
     for (const q of funFactQuestions) {
       const rows = (responses ?? [])
         .map((r) => {
           const p = r.profile as unknown as { full_name: string | null; email: string } | null;
           return { userId: r.user_id, name: p?.full_name || p?.email || "?", text: flattenAnswer((r.answers as Record<string, unknown> | null)?.[q.id]) };
         })
-        .filter((r) => r.text)
-        .sort((a, b) => a.name.localeCompare(b.name));
+        .filter((r) => r.text); // in the order they answered, not A–Z
       if (rows.length) funFactAnswers[q.id] = rows;
     }
   }

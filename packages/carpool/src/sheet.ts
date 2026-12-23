@@ -68,11 +68,15 @@ const isCar = (x: unknown): x is Car => {
 
 const cleanCars = (raw: unknown, prefix: DirPrefix): Car[] =>
   (Array.isArray(raw) ? raw.filter(isCar) : []).map((c) => {
-    const { comment, ...rest } = c
+    const { comment, rows, ...rest } = c
+    const passengerIds = c.passengerIds.filter((p): p is string => typeof p === 'string')
+    const keptRows = rows && typeof rows === 'object'
+      ? Object.entries(rows).filter(([id, n]) => passengerIds.includes(id) && Number.isInteger(n) && n >= 0 && n < 50) : []
     return {
       ...rest,
       id: `${prefix}:${c.driverId}`,
-      passengerIds: c.passengerIds.filter((p): p is string => typeof p === 'string'),
+      passengerIds,
+      ...(keptRows.length ? { rows: Object.fromEntries(keptRows) } : {}),
       ...(typeof comment === 'string' && comment.trim() ? { comment: comment.slice(0, 500) } : {}),
     }
   })
@@ -173,10 +177,33 @@ export function reconcileDirSet(
   return { onCampus, offCampus, diy }
 }
 
-export type PlaceTarget = { kind: 'car'; carId: string } | { kind: 'diy' }
+/** `row` = the passenger cell it was dropped/typed into (they stay there); omitted = first free. */
+export type PlaceTarget = { kind: 'car'; carId: string; row?: number } | { kind: 'diy' }
 
 /** Seat a rider (car cell or DIY) in one direction — removed from anywhere else
  * in the SAME direction first. The single code path for drop and autocomplete. */
+/** The car's passenger cells top to bottom (at least `seats` of them): people sit in the
+ * row they were dropped into; anyone without one (or whose row is taken or gone) fills
+ * the first free row, in list order. */
+export function seatRows(car: Car, seats: number): (string | null)[] {
+  const out: (string | null)[] = Array.from({ length: Math.max(seats, car.passengerIds.length) }, () => null)
+  const rest: string[] = []
+  for (const id of car.passengerIds) {
+    const r = car.rows?.[id]
+    if (r != null && r < out.length && out[r] == null) out[r] = id
+    else rest.push(id)
+  }
+  for (const id of rest) out[out.indexOf(null)] = id
+  return out
+}
+
+const withRow = (c: Car, riderId: string, row: number | undefined): Car => {
+  const { [riderId]: _old, ...others } = c.rows ?? {}
+  const rows = row == null ? others : { ...others, [riderId]: row }
+  const { rows: _r, ...car } = c
+  return Object.keys(rows).length ? { ...car, rows } : car
+}
+
 export function placeInDirSet(dir: DirSet, target: PlaceTarget, riderId: string): { dir: DirSet; error?: 'full' } {
   const cleared = removeFromDirSet(dir, riderId)
   if (target.kind === 'diy') return { dir: { ...cleared, diy: [...cleared.diy, riderId] } }
@@ -185,14 +212,19 @@ export function placeInDirSet(dir: DirSet, target: PlaceTarget, riderId: string)
     cars.map((c) => {
       if (c.id !== target.carId) return c
       if (c.driverId === riderId || c.passengerIds.length >= c.capacity - 1) { full = true; return c }
-      return { ...c, passengerIds: [...c.passengerIds, riderId] }
+      if (target.row == null) return withRow({ ...c, passengerIds: [...c.passengerIds, riderId] }, riderId, undefined)
+      // Pin everyone to the cell they're shown in now, so only the newcomer moves (onto
+      // an occupied cell they take the first free one instead).
+      const pinned: Record<string, number> = {}
+      seatRows(c, c.capacity - 1).forEach((id, k) => { if (id) pinned[id] = k })
+      return { ...c, passengerIds: [...c.passengerIds, riderId], rows: { ...pinned, [riderId]: target.row } }
     })
   const next = { ...cleared, onCampus: seat(cleared.onCampus), offCampus: seat(cleared.offCampus) }
   return full ? { dir, error: 'full' } : { dir: next }
 }
 
 export function removeFromDirSet(dir: DirSet, riderId: string): DirSet {
-  const strip = (cars: Car[]) => cars.map((c) => (c.passengerIds.includes(riderId) ? { ...c, passengerIds: c.passengerIds.filter((p) => p !== riderId) } : c))
+  const strip = (cars: Car[]) => cars.map((c) => (c.passengerIds.includes(riderId) ? withRow({ ...c, passengerIds: c.passengerIds.filter((p) => p !== riderId) }, riderId, undefined) : c))
   return { onCampus: strip(dir.onCampus), offCampus: strip(dir.offCampus), diy: dir.diy.filter((p) => p !== riderId) }
 }
 

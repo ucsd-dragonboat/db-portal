@@ -76,11 +76,12 @@ export default function LineupBuilder({ setId, roster, groups, initialDays, init
     () => seatedElsewhere(day.boats.filter((b) => b.key !== boat?.key).map((b) => ({ name: b.name, lineup: b.lineup }))),
     [day.boats, boat?.key],
   );
-  const bench = useMemo(() =>
-    Object.values(roster)
-      .filter((p) => !seated.has(p.id) && (!daySet || wholeTeam || daySet.has(p.id)) && p.name.toLowerCase().includes(search.toLowerCase()))
-      .sort((a, b) => a.name.localeCompare(b.name)),
-    [roster, seated, search, daySet, wholeTeam]);
+  // Sign-up order (the day's RSVPs), never A–Z; the rest of the team after, when shown.
+  const bench = useMemo(() => {
+    const dayIds = day.eventId ? attendees[day.eventId] ?? [] : [];
+    const ordered = [...new Set([...dayIds, ...Object.keys(roster)])].map((id) => roster[id]).filter(Boolean);
+    return ordered.filter((p) => !seated.has(p.id) && (!daySet || wholeTeam || daySet.has(p.id)) && p.name.toLowerCase().includes(search.toLowerCase()));
+  }, [roster, seated, search, daySet, wholeTeam, day.eventId, attendees]);
 
   // Seated on a day they aren't signed up for — warn, never unseat behind their back.
   const notAttending = useMemo(

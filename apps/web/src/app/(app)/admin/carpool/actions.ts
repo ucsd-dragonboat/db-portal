@@ -70,10 +70,11 @@ export async function saveCarpool(carpoolId: string | null, eventId: string, nam
     if (error || !row) return { error: error?.message ?? "Couldn't create the layout." };
     id = row.id;
   }
-  // Snapshot real route distances for the Statistics page — only on publish, since
-  // it calls rate-limited routing servers (see lib/routing.ts).
+  // Snapshot the layout's drives (and real route distances) for the Statistics page on
+  // every Save or Publish, so the counts follow the latest layout. Runs after the
+  // response — it calls rate-limited routing servers (see lib/routing.ts).
   const savedId = id;
-  if (published) after(() => recordCarpoolTrips(org.id, eventId, savedId, clean));
+  after(() => recordCarpoolTrips(org.id, eventId, savedId, clean));
   // Demo sandboxes never link Google, so there's no sheet to write.
   const h = await headers();
   const sheet = published && sheetGrid && !org.is_demo ? await writeCarpoolTab(org.id, savedId, sheetGrid, `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`) : undefined;

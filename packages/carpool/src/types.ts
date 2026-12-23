@@ -13,6 +13,9 @@ export type Car = {
   /** Total seats including the driver. */
   capacity: number
   passengerIds: string[]
+  /** Which passenger row (0-based) someone was dropped into, so they stay in that
+   * cell instead of packing to the top. Passengers without one fill the free rows. */
+  rows?: Record<string, number>
   locked?: boolean
   /** Free-text note shown in a cell under the car's passengers (e.g. "leaving 7:15 from Pepper Canyon"). */
   comment?: string

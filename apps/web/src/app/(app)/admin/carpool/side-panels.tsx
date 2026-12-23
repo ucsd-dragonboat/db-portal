@@ -246,7 +246,7 @@ export function TotalPanel({ riders, drivers, driverSeats, grouped, diy, guests,
 /** Name | Note rows: where people are picked up or driving from, when it isn't their
  * home address — kept here so the car cells show just names. */
 export function NotesPanel({ notes, riders }: { notes: Record<string, string>; riders: Record<string, Rider> }) {
-  const ids = Object.keys(notes).filter((id) => notes[id] && riders[id]).sort((a, b) => riders[a].name.localeCompare(riders[b].name));
+  const ids = Object.keys(riders).filter((id) => notes[id]); // sign-up order, not A–Z
   return (
     <div className="w-max text-[13px]" style={{ borderLeft: `1px solid ${GRID}`, borderTop: `1px solid ${GRID}` }}>
       <div className="flex bg-white font-bold">
@@ -299,7 +299,7 @@ export function DiscrepancyTracker({ rows, riders }: {
   rows: { id: string; needGoing: boolean; needBack: boolean }[];
   riders: Record<string, Rider>;
 }) {
-  const sorted = [...rows].sort((a, b) => (riders[a.id]?.name ?? "").localeCompare(riders[b.id]?.name ?? ""));
+  const sorted = rows; // sign-up order, not A–Z
   const going = rows.filter((r) => r.needGoing).length, back = rows.filter((r) => r.needBack).length;
   const c = `${cell} w-[130px] shrink-0`;
   // Names can carry a long typed pickup address ("Alex @ 123 Some St…"); the cells are a
