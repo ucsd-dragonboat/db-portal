@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { createEventsBatch } from "@/app/(app)/admin/actions";
 import { combineLocal, dayLabel, formatTime, parseTimeText, shortDate } from "@/lib/time";
 import { dayKey } from "@/lib/calendar-dates";
+import DayCarpoolOptionsFields, { type DayCarpoolOptions } from "@/components/day-carpool-options";
 import RichEditor from "@/components/rich-editor";
 import MultiDatePicker from "@/components/multi-date-picker";
 import { createClient } from "@/lib/supabase/client";
@@ -31,6 +32,7 @@ export default function EventBatchForm({ onCreated, compact = false, groupId = n
   const [saved, setSaved] = useState<SavedLocation[]>([]);
   const [notes, setNotes] = useState("");
   const [groupName, setGroupName] = useState("");
+  const [opts, setOpts] = useState<DayCarpoolOptions>({ leaveAsap: false, arriveBy: "", driverStats: true });
   const [error, setError] = useState<string | null>(null);
   const [pending, run] = useTransition();
 
@@ -47,6 +49,8 @@ export default function EventBatchForm({ onCreated, compact = false, groupId = n
   const startT = parseTimeText(start), endT = end ? parseTimeText(end) : null;
   const setOv = (d: string, field: "start" | "end", v: string) =>
     setOverrides((o) => ({ ...o, [d]: { ...(o[d] ?? { start: "", end: "" }), [field]: v } }));
+  const arriveT = parseTimeText(opts.arriveBy);
+  const arriveByOk = !opts.arriveBy.trim() || (!!arriveT && !!startT && arriveT.h * 60 + arriveT.m > startT.h * 60 + startT.m);
   /** Effective times for a day: its override when filled, else the shared defaults. */
   const timesFor = (d: string) => {
     const ov = overrides[d];
@@ -72,16 +76,17 @@ export default function EventBatchForm({ onCreated, compact = false, groupId = n
     if (!dates.length) return setError("Pick at least one date.");
     if (!startT) return setError("Start time looks off — try “8:45am”.");
     if (end && !endT) return setError("End time looks off — try “11am”.");
+    if (opts.leaveAsap && !arriveByOk) return setError("Latest arrival needs a time after the start, like “9pm”.");
     const dl = deadline.date ? combineLocal(deadline.date, deadline.time || "11:59pm") : null;
-    const items: { title: string; starts_at: string; ends_at: string | null; rsvp_deadline: string | null }[] = [];
+    const items: { title: string; starts_at: string; ends_at: string | null; rsvp_deadline: string | null; arrive_by: string | null }[] = [];
     for (const d of dates) {
       const { sRaw, eRaw, sT, eT } = timesFor(d);
       if (!sT) return setError(`Start time for ${shortDate(d)} looks off — try “8:45am”.`);
       if (eRaw && !eT) return setError(`End time for ${shortDate(d)} looks off — try “11am”.`);
-      items.push({ title: titleFor(d), starts_at: combineLocal(d, sRaw)!, ends_at: eRaw ? combineLocal(d, eRaw) : null, rsvp_deadline: dl });
+      items.push({ title: titleFor(d), starts_at: combineLocal(d, sRaw)!, ends_at: eRaw ? combineLocal(d, eRaw) : null, rsvp_deadline: dl, arrive_by: opts.leaveAsap && opts.arriveBy.trim() ? combineLocal(d, opts.arriveBy) : null });
     }
     run(async () => {
-      const r = await createEventsBatch({ kind, items, location_name: loc.name.trim() || null, location_lat: loc.lat ? Number(loc.lat) : null, location_lon: loc.lon ? Number(loc.lon) : null, notes: notes.trim() || null,
+      const r = await createEventsBatch({ kind, items, leave_asap: opts.leaveAsap, driver_stats: opts.driverStats, location_name: loc.name.trim() || null, location_lat: loc.lat ? Number(loc.lat) : null, location_lon: loc.lon ? Number(loc.lon) : null, notes: notes.trim() || null,
         groupId, groupName: groupId ? null : (groupName.trim() || defaultGroupName()), folderId });
       if (r.error) { setError(r.error); return; }
       onCreated?.(r.ids ?? [], r.groupId ?? null);
@@ -150,6 +155,8 @@ export default function EventBatchForm({ onCreated, compact = false, groupId = n
           </div>
         </details>
       )}
+
+      <DayCarpoolOptionsFields value={opts} onChange={setOpts} arriveByOk={arriveByOk} />
 
       <details className="rounded border p-3" style={{ borderColor: "var(--g-grey-300)" }}>
         <summary className="cursor-pointer text-xs font-medium" style={{ color: "var(--g-grey-600)" }}>Day labels, location, RSVP deadline, notes (optional)</summary>

@@ -9,6 +9,7 @@ import {
   locationKey,
   mirrorDirSet,
   optimizeCarpool,
+  parseClock,
   seatSnapshot,
   splitByCampus,
   DEFAULT_CARPOOL_HEADER,
@@ -22,6 +23,7 @@ import {
 } from "@db/carpool";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import type { Json, Profile, Rsvp } from "@/lib/database.types";
+import { leaveTiming } from "@/lib/leave-timing";
 import { riderFromRsvp } from "@/lib/riders";
 import { driveMatrixWithSource } from "@/lib/routing";
 import { updateRun } from "@/lib/carpool-runs";
@@ -79,11 +81,14 @@ async function build(supabase: AdminClient, orgId: string, eventId: string): Pro
   const riders: Record<string, Rider> = {};
   const cars: Car[] = [];
   const matchText: MatchText = {};
+  const earliest: Record<string, number> = {};
   for (const r of (rs ?? []) as (Rsvp & { profile: Profile })[]) {
     if (r.ride !== "driver" && r.ride !== "needs_ride") continue;
     const out = riderFromRsvp(r, pickupBy);
     if (!out) continue;
     riders[out.rider.id] = out.rider;
+    const leave = parseClock(r.earliest_leave);
+    if (leave != null) earliest[out.rider.id] = leave;
     const pk = r.pickup_location_id ? pickupBy.get(r.pickup_location_id) : null;
     matchText[out.rider.id] = `${out.rider.name} ${pk?.name ?? r.pickup_address ?? ""}`;
     if (out.capacity != null)
@@ -101,7 +106,7 @@ async function build(supabase: AdminClient, orgId: string, eventId: string): Pro
   points.push({ lat: destination.lat, lon: destination.lon });
 
   const routed = await driveMatrixWithSource(points, orgId); // null: optimizeCarpool falls back to haversine
-  const res = optimizeCarpool(cars, riders, destination, routed?.matrix ?? EMPTY_MATRIX);
+  const res = optimizeCarpool(cars, riders, destination, routed?.matrix ?? EMPTY_MATRIX, { timing: leaveTiming(event, earliest) ?? undefined });
 
   // v2 sheet: optimized cars into Going split by campus keyword; Back starts as a
   // mirror (the form asks per-day attendance, not per-direction) — admins diverge it.

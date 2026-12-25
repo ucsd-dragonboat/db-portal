@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { updateEventDay } from "@/app/(app)/admin/actions";
 import { combineLocal, formatTime, parseTimeText } from "@/lib/time";
+import DayCarpoolOptionsFields, { type DayCarpoolOptions } from "@/components/day-carpool-options";
 import RichEditor from "@/components/rich-editor";
 import type { Event, SavedLocation } from "@/lib/database.types";
 import Icon from "@/components/icon";
@@ -24,10 +25,13 @@ export default function EditDay({ event, saved }: { event: Event; saved: SavedLo
   const [deadline, setDeadline] = useState(event.rsvp_deadline ? { date: localDate(event.rsvp_deadline), time: localTime(event.rsvp_deadline) } : { date: "", time: "11:59pm" });
   const [loc, setLoc] = useState({ name: event.location_name ?? "", lat: event.location_lat != null ? String(event.location_lat) : "", lon: event.location_lon != null ? String(event.location_lon) : "" });
   const [notes, setNotes] = useState(event.notes ?? "");
+  const [opts, setOpts] = useState<DayCarpoolOptions>({ leaveAsap: event.leave_asap, arriveBy: event.arrive_by ? localTime(event.arrive_by) : "", driverStats: event.driver_stats });
   const [error, setError] = useState<string | null>(null);
   const [pending, run] = useTransition();
 
   const startT = parseTimeText(start), endT = end ? parseTimeText(end) : null;
+  const arriveT = parseTimeText(opts.arriveBy);
+  const arriveByOk = !opts.arriveBy.trim() || (!!arriveT && !!startT && arriveT.h * 60 + arriveT.m > startT.h * 60 + startT.m);
   const pickSaved = (id: string) => {
     const l = saved.find((x) => x.id === id);
     if (l) setLoc({ name: l.name, lat: l.lat != null ? String(l.lat) : "", lon: l.lon != null ? String(l.lon) : "" });
@@ -36,12 +40,14 @@ export default function EditDay({ event, saved }: { event: Event; saved: SavedLo
     setError(null);
     if (!date || !startT) return setError("Check the date and start time (e.g. 8:45am).");
     if (end && !endT) return setError("End time looks off — try “11am”.");
+    if (opts.leaveAsap && !arriveByOk) return setError("Latest arrival needs a time after the start, like “9pm”.");
     run(async () => {
       const r = await updateEventDay({
         id: event.id, title, starts_at: combineLocal(date, start)!, ends_at: end ? combineLocal(date, end) : null,
         rsvp_deadline: deadline.date ? combineLocal(deadline.date, deadline.time || "11:59pm") : null,
         location_name: loc.name.trim() || null, location_lat: loc.lat ? Number(loc.lat) : null, location_lon: loc.lon ? Number(loc.lon) : null,
         notes: notes.trim() || null,
+        leave_asap: opts.leaveAsap, arrive_by: opts.leaveAsap && opts.arriveBy.trim() ? combineLocal(date, opts.arriveBy) : null, driver_stats: opts.driverStats,
       });
       if (r.error) { setError(r.error); return; }
       setOpen(false); router.refresh();
@@ -77,6 +83,7 @@ export default function EditDay({ event, saved }: { event: Event; saved: SavedLo
           <div><label className="label">RSVP deadline date</label><input type="date" value={deadline.date} onChange={(e) => setDeadline({ ...deadline, date: e.target.value })} className="input" /></div>
           <div><label className="label">Deadline time</label><input value={deadline.time} onChange={(e) => setDeadline({ ...deadline, time: e.target.value })} className="input" /></div>
         </div>
+        <DayCarpoolOptionsFields value={opts} onChange={setOpts} arriveByOk={arriveByOk} />
         <div><label className="label">Notes for paddlers</label><RichEditor value={notes} onChange={setNotes} minRows={2} /></div>
         {error && <p style={{ color: "var(--g-red)" }}>{error}</p>}
         <div className="flex justify-end gap-2">

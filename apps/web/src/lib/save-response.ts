@@ -2,7 +2,7 @@ import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { syncFormToSheet } from "@/lib/sheet-sync";
-import { parseAttendance } from "@/lib/attendance";
+import { LEAVE_TIME_MISSING, needsLeaveTime, parseAttendance } from "@/lib/attendance";
 import { notifyFormSubmitted } from "@/lib/notifications";
 import type { Database, FormQuestion, Json } from "@/lib/database.types";
 import { cleanHtml, htmlToText } from "@/lib/html";
@@ -11,7 +11,7 @@ import { attachPickupCoords, notFoundWarning } from "@/lib/geocode";
 import { parseBirthday } from "@/lib/birthday";
 import { saveDefaultPickup } from "@/lib/default-pickup";
 import { expireUser } from "@/lib/session-cache";
-import { answeredParts } from "@/lib/form-sections";
+import { answerField, answeredParts } from "@/lib/form-sections";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fileAllowed, isFileAnswer, maxBytes, maxFiles, type FileAnswer } from "@/lib/form-files";
 
@@ -54,7 +54,7 @@ export async function saveResponse(supabase: SupabaseClient<Database>, userId: s
 
   const [{ data: form }, { data: links }] = await Promise.all([
     supabase.from("forms").select("*").eq("id", formId).maybeSingle(),
-    supabase.from("form_events").select("event_id").eq("form_id", formId),
+    supabase.from("form_events").select("event_id, event:events(leave_asap)").eq("form_id", formId),
   ]);
   if (!form || (opts.asAdmin ? form.status === "template" : form.status !== "open")) return { error: "This form is not accepting responses." };
 
@@ -76,7 +76,7 @@ export async function saveResponse(supabase: SupabaseClient<Database>, userId: s
   // Sections (Google Forms-style): only what's on this respondent's path through the
   // form counts. Skipped sections' questions aren't required and aren't stored.
   const questions = (form.questions as unknown as FormQuestion[]) ?? [];
-  const parts = answeredParts(questions, (qid) => fd.get(`q_${qid}`));
+  const parts = answeredParts(questions, (qid) => fd.get(answerField(qid)));
   if (parts.loop) return { error: "This form's sections loop back on themselves — ask an admin to fix it." };
 
   // 2. per-event attendance → rsvps (validate all, then one batched upsert)
@@ -89,6 +89,7 @@ export async function saveResponse(supabase: SupabaseClient<Database>, userId: s
     if (!parts.dayAnswered(l.event_id)) continue;
     const v = parseAttendance(fd, `ev_${l.event_id}_`);
     if (!v) return { error: "Please answer every attendance question (and pick a pickup spot if you chose On campus)." };
+    if (needsLeaveTime(l.event as unknown as { leave_asap: boolean } | null, v)) return { error: LEAVE_TIME_MISSING };
     if (rideAddress && (v.ride === "driver" || v.ride === "needs_ride") && !v.pickup_address && !v.pickup_location_id) v.pickup_address = rideAddress;
     parsed.push({ event_id: l.event_id, user_id: user.id, form_id: formId, ...v });
   }

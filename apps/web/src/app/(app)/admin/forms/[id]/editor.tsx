@@ -13,13 +13,13 @@ import RichEditor from "@/components/rich-editor";
 import RichText from "@/components/rich-text";
 import AttendanceFields from "@/components/attendance-fields";
 import ConfirmForm from "@/components/confirm-form";
-import { attendancePrompt } from "@/lib/attendance";
+import { ATTENDANCE_OPTIONS, attendancePrompt } from "@/lib/attendance";
 import { htmlToText } from "@/lib/html";
 import { patternError, testPattern } from "@/lib/pattern";
 import { NEXT, SUBMIT } from "@/lib/form-sections";
 import { DEFAULT_MAX_FILES, DEFAULT_MAX_MB, FILE_KINDS, MAX_FILES_LIMIT, MAX_MB_LIMIT, TEAM_FILES_CAP, maxBytes, maxFiles } from "@/lib/form-files";
 
-type EventOpt = { id: string; title: string; kind: string; starts_at: string; group_id: string | null };
+type EventOpt = { id: string; title: string; kind: string; starts_at: string; group_id: string | null; leave_asap?: boolean };
 type GroupOpt = { id: string; name: string };
 const TYPES: { value: QuestionType; label: string; icon: string }[] = [
   { value: "single_choice", label: "Multiple choice", icon: "◉" },
@@ -350,6 +350,7 @@ export default function FormEditor({ id, initial, events, groups, pickups }: { i
                   <button type="button" onClick={() => moveQ(i, -1)} disabled={i === 0 || (i === 1 && f.questions[0].type === "section")} className="btn-text py-0.5 disabled:opacity-30" title="Move up"><Icon name="up" /></button>
                   <button type="button" onClick={() => moveQ(i, 1)} disabled={i === f.questions.length - 1} className="btn-text py-0.5 disabled:opacity-30" title="Move down"><Icon name="down" /></button>
                   <Menu label="Attendance question options" items={[
+                    ...(nSections > 1 ? [{ label: "Go to section based on answer", checked: !!q.branch, run: () => updQ(q.id, { branch: q.branch ? undefined : {} }) }] : []),
                     { label: "Remove question, keep the day", run: () => setDayHidden(fe.event_id, true) },
                     { label: "Remove day from form", run: () => toggleEvent(fe.event_id) },
                   ]} />
@@ -357,8 +358,14 @@ export default function FormEditor({ id, initial, events, groups, pickups }: { i
               </div>
               {ev && <p className="text-xs" style={{ color: "var(--g-grey-600)" }}><LocalTime iso={ev.starts_at} /> · answers feed attendance, lineups and carpool</p>}
               <fieldset disabled className="pointer-events-none">
-                <AttendanceFields prefix={`preview_${fe.event_id}_`} existing={null} pickups={pickups} defaultSeats={3} fixedSpot={f.campus_pickup ?? null} required={false} />
+                <AttendanceFields prefix={`preview_${fe.event_id}_`} existing={null} pickups={pickups} defaultSeats={3} fixedSpot={f.campus_pickup ?? null} required={false} askLeave={ev?.leave_asap} />
               </fieldset>
+              {ev?.leave_asap && <p className="text-xs" style={{ color: "var(--g-grey-600)" }}>Drivers and riders are also asked the earliest time they can leave.</p>}
+              {q.branch && nSections > 1 && (
+                <div className="space-y-1 border-t pt-2 text-sm" style={{ borderColor: "var(--g-grey-300)" }}>
+                  {ATTENDANCE_OPTIONS.map((o) => <div key={o.value} className="flex items-center gap-3"><span className="flex-1">{o.label}</span>{branchSelect(q, o.value)}</div>)}
+                </div>
+              )}
             </div>
           );
         }

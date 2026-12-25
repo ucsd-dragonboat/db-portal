@@ -225,6 +225,9 @@ export type Event = {
   notes: string | null;
   rsvp_deadline: string | null;
   google_event_id: string | null; // mirrored event in the org's team Google Calendar
+  leave_asap: boolean;            // migration 0048: leave as early as possible (no set leave time)
+  arrive_by: string | null;       // latest arrival on a leave_asap day; starts_at is the earliest
+  driver_stats: boolean;          // the day's drives count in the driver statistics
   needs_info: boolean;            // imported from Google, awaiting kind/group/details
   deadline_reminder_sent_at: string | null; // stamped once the "24h to RSVP deadline" email goes out
   created_by: string | null;
@@ -266,6 +269,8 @@ export type Rsvp = {
   /** Geocoded pickup_address — null when blank or not found (migration 0029). */
   pickup_lat: number | null;
   pickup_lon: number | null;
+  /** The earliest they can leave, "HH:MM:SS" local — asked on leave_asap days (migration 0048). */
+  earliest_leave?: string | null;
   note: string | null;
   form_id: string | null;
   updated_at: string;
@@ -297,7 +302,7 @@ export type FormQuestion = {
    * "submit", or another section marker's id (lib/form-sections.ts). A section marker's
    * label/help are the section's title/description. */
   after?: string;
-  /** single_choice / yes_no only, "Go to section based on answer": option → target
+  /** single_choice / yes_no (and "day", keyed by AttendanceChoice), "Go to section based on answer": option → target
    * ("next", "submit" or a section marker id). Present = turned on. */
   branch?: Record<string, string>;
   /** file_upload only (lib/form-files.ts): allowed FILE_KINDS keys (missing/empty = any
@@ -487,7 +492,7 @@ export type Database = {
       };
       events: {
         Row: Row<Event>;
-        Insert: Insert<Event, "id" | "kind" | "group_id" | "ends_at" | "location_name" | "location_lat" | "location_lon" | "notes" | "rsvp_deadline" | "google_event_id" | "needs_info" | "deadline_reminder_sent_at" | "created_by" | "created_at">;
+        Insert: Insert<Event, "id" | "kind" | "group_id" | "ends_at" | "location_name" | "location_lat" | "location_lon" | "notes" | "rsvp_deadline" | "google_event_id" | "leave_asap" | "arrive_by" | "driver_stats" | "needs_info" | "deadline_reminder_sent_at" | "created_by" | "created_at">;
         Update: Partial<Event>;
         Relationships: [
           { foreignKeyName: "events_org_id_fkey"; columns: ["org_id"]; isOneToOne: false; referencedRelation: "organizations"; referencedColumns: ["id"] },

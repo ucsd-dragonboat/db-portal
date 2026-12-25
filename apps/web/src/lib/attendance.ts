@@ -38,8 +38,13 @@ export function toChoice(r: Pick<Rsvp, "status" | "ride"> | null | undefined): A
 
 export type AttendanceValues = {
   status: Rsvp["status"]; ride: RideChoice; seats: number | null;
-  pickup_location_id: string | null; pickup_address: string | null; note: string | null;
+  pickup_location_id: string | null; pickup_address: string | null; note: string | null; earliest_leave: string | null;
 };
+
+/** On a "leave as early as possible" day, anyone in a car has to say when they can leave. */
+export const LEAVE_TIME_MISSING = "Please enter the earliest time you can leave.";
+export const needsLeaveTime = (ev: { leave_asap?: boolean } | null | undefined, v: Pick<AttendanceValues, "ride" | "earliest_leave">) =>
+  !!ev?.leave_asap && (v.ride === "driver" || v.ride === "needs_ride") && !v.earliest_leave;
 
 /** Parse fields written by <AttendanceFields prefix=…>. Returns null if no choice was made. */
 export function parseAttendance(fd: FormData, prefix: string): AttendanceValues | null {
@@ -54,6 +59,7 @@ export function parseAttendance(fd: FormData, prefix: string): AttendanceValues 
   if (choice === "yes_needs_ride" && fd.get(`${prefix}campus`) === "on" && (!pickup || pickup === "home" || pickup === "other")) return null;
   // A saved-location spot ("saved:<id>") travels in pickup_address; attachPickupCoords
   // swaps it for the location's name and coordinates.
+  const leave = String(fd.get(`${prefix}earliest_leave`) ?? "").trim();
   const saved = pickup.startsWith("saved:");
   return {
     status, ride,
@@ -62,5 +68,6 @@ export function parseAttendance(fd: FormData, prefix: string): AttendanceValues 
     // Riders: where to be picked up. Drivers: where they're starting from this time.
     pickup_address: ride === "needs_ride" && saved ? pickup : (ride === "needs_ride" || ride === "driver") && pickup === "other" && custom ? custom : null,
     note: String(fd.get(`${prefix}note`) ?? "").trim() || null,
+    earliest_leave: (ride === "driver" || ride === "needs_ride") && /^([01]\d|2[0-3]):[0-5]\d/.test(leave) ? leave : null,
   };
 }

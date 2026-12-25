@@ -6,6 +6,7 @@
 
 import { assignCarpool } from './assign'
 import { haversineKm, locationKey } from './geo'
+import { carLeave, type LeaveTiming } from './leave'
 import type { AssignOptions, AssignResult, Car, Destination, LatLon, Rider } from './types'
 
 /** GET /table/v1/driving/{lon,lat;...}?annotations=duration,distance */
@@ -48,7 +49,15 @@ export type OptimizeOptions = AssignOptions & {
   rideTimeWeight?: number
   /** Max improvement sweeps (default 30). */
   maxPasses?: number
+  /** "Leave as early as possible" day: also get everyone out early (see leave.ts). */
+  timing?: LeaveTiming
 }
+
+/** Cost per person-minute of leaving (and so arriving) later: high enough that a shorter wait beats a
+ * small detour, so times are grouped first and detours trimmed second. */
+const WAIT_WEIGHT = 2
+/** Cost per person-minute of arriving after the latest arrival. */
+const LATE_WEIGHT = 20
 
 const FALLBACK_KMH = 40 // haversine estimate when a leg is missing from the matrix
 
@@ -89,9 +98,9 @@ function bestRoute(
   distWeight: number,
   rideTimeWeight: number,
   mode: 'pickup' | 'dropoff',
-): { cost: number; passengerIds: string[] } {
+): { cost: number; passengerIds: string[]; durMin: number } {
   const home = riders[car.driverId]?.location
-  if (!home) return { cost: 0, passengerIds: [...car.passengerIds] }
+  if (!home) return { cost: 0, passengerIds: [...car.passengerIds], durMin: 0 }
 
   // Bucket passengers by distinct stop.
   const stops = new Map<string, { loc: LatLon; ids: string[] }>()
@@ -111,11 +120,13 @@ function bestRoute(
     return {
       cost: l.durMin * timeWeight + l.distKm * distWeight,
       passengerIds: [...car.passengerIds],
+      durMin: l.durMin,
     }
   }
 
   let best = Infinity
   let bestOrder = stopList
+  let bestDur = 0
   for (const order of permutations(stopList)) {
     const points =
       mode === 'dropoff'
@@ -133,9 +144,9 @@ function bestRoute(
       else for (let i = s + 1; i < legs.length; i++) onboard += legs[i].durMin
       cost += onboard * order[s].ids.length * rideTimeWeight
     }
-    if (cost < best) { best = cost; bestOrder = order }
+    if (cost < best) { best = cost; bestOrder = order; bestDur = legs.reduce((n, l) => n + l.durMin, 0) }
   }
-  return { cost: best, passengerIds: [...bestOrder.flatMap(s => s.ids), ...unlocated] }
+  return { cost: best, passengerIds: [...bestOrder.flatMap(s => s.ids), ...unlocated], durMin: bestDur }
 }
 
 /**
@@ -157,11 +168,19 @@ export function optimizeCarpool(
   const hardStopCap = opts.hardStopCap ?? 3
   const maxPasses = opts.maxPasses ?? 30
 
-  const seed = assignCarpool(cars, riders, destination, opts)
-  const current = seed.cars.map(c => ({ ...c, passengerIds: [...c.passengerIds] }))
+  const { timing } = opts
 
-  const carCost = (car: Car) =>
-    bestRoute(car, riders, destination, matrix, timeWeight, distWeight, rideTimeWeight, mode).cost
+  const carCost = (car: Car) => {
+    const route = bestRoute(car, riders, destination, matrix, timeWeight, distWeight, rideTimeWeight, mode)
+    if (!timing) return route.cost
+    const { leave } = carLeave(car, timing.earliest)
+    if (leave == null) return route.cost
+    const people = car.passengerIds.length + 1
+    // Leaving earlier = arriving earlier; getting there before check-in gains nothing.
+    const arrive = leave + route.durMin
+    const late = timing.arriveBy != null ? Math.max(0, arrive - timing.arriveBy) : 0
+    return route.cost + people * (Math.max(arrive, timing.arriveFrom ?? 0) * WAIT_WEIGHT + late * LATE_WEIGHT)
+  }
   const stopCount = (car: Car) => {
     const keys = new Set<string>()
     for (const id of car.passengerIds) {
@@ -171,45 +190,24 @@ export function optimizeCarpool(
     return keys.size
   }
   const fits = (car: Car, extra: number) => car.passengerIds.length + extra <= car.capacity - 1
-  const costs = current.map(carCost)
-
   const withPassengers = (car: Car, ids: string[]): Car => ({ ...car, passengerIds: ids })
 
-  for (let pass = 0; pass < maxPasses; pass++) {
-    let improved = false
+  const improve = (start: Car[]): { cars: Car[]; cost: number } => {
+    const current = start.map(c => ({ ...c, passengerIds: [...c.passengerIds] }))
+    const costs = current.map(carCost)
+    for (let pass = 0; pass < maxPasses; pass++) {
+      let improved = false
 
-    for (let a = 0; a < current.length; a++) {
-      if (current[a].locked) continue
-      for (const id of [...current[a].passengerIds]) {
-        // Move `id` from car a to the best other car.
-        for (let b = 0; b < current.length; b++) {
-          if (b === a || current[b].locked || !fits(current[b], 1)) continue
-          const candA = withPassengers(current[a], current[a].passengerIds.filter(x => x !== id))
-          const candB = withPassengers(current[b], [...current[b].passengerIds, id])
-          if (stopCount(candB) > hardStopCap) continue
-          const newA = carCost(candA)
-          const newB = carCost(candB)
-          if (newA + newB < costs[a] + costs[b] - 1e-9) {
-            current[a] = candA
-            current[b] = candB
-            costs[a] = newA
-            costs[b] = newB
-            improved = true
-          }
-        }
-      }
-    }
-
-    // Swap pass: exchange one passenger between each pair of cars.
-    for (let a = 0; a < current.length; a++) {
-      if (current[a].locked) continue
-      for (let b = a + 1; b < current.length; b++) {
-        if (current[b].locked) continue
-        for (const pa of [...current[a].passengerIds]) {
-          for (const pb of [...current[b].passengerIds]) {
-            const candA = withPassengers(current[a], current[a].passengerIds.map(x => (x === pa ? pb : x)))
-            const candB = withPassengers(current[b], current[b].passengerIds.map(x => (x === pb ? pa : x)))
-            if (stopCount(candA) > hardStopCap || stopCount(candB) > hardStopCap) continue
+      for (let a = 0; a < current.length; a++) {
+        if (current[a].locked) continue
+        for (const id of [...current[a].passengerIds]) {
+          // Move `id` from car a to the best other car.
+          for (let b = 0; b < current.length; b++) {
+            if (!current[a].passengerIds.includes(id)) break // already moved
+            if (b === a || current[b].locked || !fits(current[b], 1)) continue
+            const candA = withPassengers(current[a], current[a].passengerIds.filter(x => x !== id))
+            const candB = withPassengers(current[b], [...current[b].passengerIds, id])
+            if (stopCount(candB) > hardStopCap) continue
             const newA = carCost(candA)
             const newB = carCost(candB)
             if (newA + newB < costs[a] + costs[b] - 1e-9) {
@@ -222,13 +220,55 @@ export function optimizeCarpool(
           }
         }
       }
-    }
 
-    if (!improved) break
+      // Swap pass: exchange one passenger between each pair of cars.
+      for (let a = 0; a < current.length; a++) {
+        if (current[a].locked) continue
+        for (let b = a + 1; b < current.length; b++) {
+          if (current[b].locked) continue
+          for (const pa of [...current[a].passengerIds]) {
+            for (const pb of [...current[b].passengerIds]) {
+              // An earlier swap may have taken either of them to the other car.
+              if (!current[a].passengerIds.includes(pa)) break
+              if (!current[b].passengerIds.includes(pb)) continue
+              const candA = withPassengers(current[a], current[a].passengerIds.map(x => (x === pa ? pb : x)))
+              const candB = withPassengers(current[b], current[b].passengerIds.map(x => (x === pb ? pa : x)))
+              if (stopCount(candA) > hardStopCap || stopCount(candB) > hardStopCap) continue
+              const newA = carCost(candA)
+              const newB = carCost(candB)
+              if (newA + newB < costs[a] + costs[b] - 1e-9) {
+                current[a] = candA
+                current[b] = candB
+                costs[a] = newA
+                costs[b] = newB
+                improved = true
+              }
+            }
+          }
+        }
+      }
+
+      if (!improved) break
+    }
+    return { cars: current, cost: costs.reduce((a, b) => a + b, 0) }
+  }
+
+  const seed = assignCarpool(cars, riders, destination, opts)
+  let best = improve(seed.cars)
+  let unassigned = seed.unassigned
+  if (timing) {
+    // A location-only start can leave late people spread over several cars, where no
+    // single move or swap helps. Also start from cars filled in order of leave time.
+    const byTime = seedByTime(cars, riders, timing, carCost, stopCount, hardStopCap)
+    const alt = improve(byTime.cars)
+    if (byTime.unassigned.length < unassigned.length || (byTime.unassigned.length === unassigned.length && alt.cost < best.cost)) {
+      best = alt
+      unassigned = byTime.unassigned
+    }
   }
 
   // Final ordering: cheapest stop permutation per car.
-  const ordered = current.map(car =>
+  const ordered = best.cars.map(car =>
     car.locked || car.passengerIds.length === 0
       ? car
       : withPassengers(
@@ -236,5 +276,39 @@ export function optimizeCarpool(
           bestRoute(car, riders, destination, matrix, timeWeight, distWeight, rideTimeWeight, mode).passengerIds,
         ),
   )
-  return { cars: ordered, unassigned: seed.unassigned }
+  return { cars: ordered, unassigned }
+}
+
+/** Seats everyone still unplaced, earliest leavers first, each in the car where they add
+ * the least cost. */
+function seedByTime(
+  cars: Car[],
+  riders: Record<string, Rider>,
+  timing: LeaveTiming,
+  carCost: (car: Car) => number,
+  stopCount: (car: Car) => number,
+  hardStopCap: number,
+): AssignResult {
+  const out = cars.map(c => ({ ...c, passengerIds: [...c.passengerIds] }))
+  const taken = new Set(out.flatMap(c => [c.driverId, ...c.passengerIds]))
+  const waiting = Object.values(riders)
+    .filter(r => !taken.has(r.id))
+    .sort((a, b) => (timing.earliest[a.id] ?? 0) - (timing.earliest[b.id] ?? 0))
+  const unassigned: string[] = []
+  for (const r of waiting) {
+    let bestCar: Car | null = null
+    let bestAdd = Infinity
+    if (r.location) {
+      for (const car of out) {
+        if (car.locked || car.passengerIds.length >= car.capacity - 1 || !riders[car.driverId]?.location) continue
+        const cand = { ...car, passengerIds: [...car.passengerIds, r.id] }
+        if (stopCount(cand) > hardStopCap) continue
+        const add = carCost(cand) - carCost(car)
+        if (add < bestAdd) { bestAdd = add; bestCar = car }
+      }
+    }
+    if (bestCar) bestCar.passengerIds.push(r.id)
+    else unassigned.push(r.id)
+  }
+  return { cars: out, unassigned }
 }

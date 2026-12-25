@@ -21,7 +21,7 @@ export default async function AdminFormEditPage({ params }: { params: Promise<{ 
   const [{ data: form }, { data: links }, { data: events }, { count }, { data: groups }, { data: pickups }] = await Promise.all([
     supabase.from("forms").select("*").eq("id", id).eq("org_id", org.id).maybeSingle(),
     supabase.from("form_events").select("*").eq("form_id", id).order("sort_order"),
-    supabase.from("events").select("id, title, kind, starts_at, group_id").eq("org_id", org.id).gte("starts_at", sinceIso()).order("starts_at"),
+    supabase.from("events").select("id, title, kind, starts_at, group_id, leave_asap").eq("org_id", org.id).gte("starts_at", sinceIso()).order("starts_at"),
     supabase.from("form_responses").select("*", { count: "exact", head: true }).eq("form_id", id),
     supabase.from("event_groups").select("id, name").eq("org_id", org.id).order("created_at", { ascending: false }).limit(20),
     loadCampusSpots(supabase, org.id).then((data) => ({ data })),

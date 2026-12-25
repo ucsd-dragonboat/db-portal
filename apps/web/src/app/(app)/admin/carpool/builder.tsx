@@ -10,6 +10,7 @@ import {
   DIRS, driversIn, matchKeyword, moveCar, spotOf, swapDriver, formChanges, formRole, revertAll, revertChange, ridersIn, roleIn, setRole,
   type CarpoolDataV2, type CarpoolGuest, type Destination, type FormChange, type FormRides, type MatchText, type OsrmRoute, type RideRole, type Rider,
   DEFAULT_SHEET_COLORS, sheetColors, textOn, type SheetColorKey,
+  withLeaveTimes, type LeaveTiming,
   applySheetImport, guestMatchText, layoutRiders, linkGuest, removeGuest as dropGuest, setGuestCol, setOrigin, type SheetEntry,
 } from "@db/carpool";
 import { optimizeLayout, registerForDay, routeCar, saveCarpool, unregisterFromDay } from "./actions";
@@ -18,6 +19,7 @@ import { CarGrid, DiyRow, parseDrag, type DirKey, type GridHandlers } from "./ca
 import { DiscrepancyTracker, FunFactPanel, NotesPanel, TotalPanel, type DiffChip } from "./side-panels";
 import { GuestsPanel, OriginsPanel, SheetImportButton, type OriginRow } from "./guest-panels";
 import { findOrigin } from "./sheet-import-actions";
+import LeaveTimes from "./leave-times";
 import { SheetNavProvider, type SheetOps } from "./sheet-nav";
 
 const RouteMap = dynamic(() => import("@/components/route-map"), { ssr: false });
@@ -28,7 +30,7 @@ const COLORS = ["#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed", "#db2777"
 /** Sheets-style rides workspace: GOING/BACK sections of ON/OFF-CAMPUS car columns
  * + DIY, TOTAL roster with campus grouping, fun-fact column, discrepancy tracker.
  * destination === null → Optimize and the route map are disabled. */
-export default function CarpoolBuilder({ eventId, carpoolId, initialName, destination, riders, drivers, needsRide, saved, pickupNames, campusSpots, funFactQuestions, funFactAnswers, sheetImport, addable, addedIds, spots }: {
+export default function CarpoolBuilder({ eventId, carpoolId, initialName, destination, riders, drivers, needsRide, saved, pickupNames, campusSpots, funFactQuestions, funFactAnswers, sheetImport, addable, addedIds, spots, timing }: {
   eventId: string; carpoolId: string | null; initialName: string; destination: Destination | null; riders: Record<string, Rider>;
   drivers: { id: string; seats: number }[]; needsRide: string[]; saved: SavedCarpool | null;
   pickupNames: Record<string, string>;
@@ -44,6 +46,8 @@ export default function CarpoolBuilder({ eventId, carpoolId, initialName, destin
   addedIds: string[];
   /** On-campus pickup spots, for someone registered ON CAMPUS with no default spot. */
   spots: { value: string; name: string }[];
+  /** "Leave as early as possible" day: everyone's earliest times (null on ordinary days). */
+  timing: LeaveTiming | null;
 }) {
   // What the form responses say. Changes to it live on this layout only (data.roles).
   const form = useMemo<FormRides>(() => ({ drivers, needsRide }), [drivers, needsRide]);
@@ -501,7 +505,7 @@ export default function CarpoolBuilder({ eventId, carpoolId, initialName, destin
   const copyForSheets = async () => {
     try {
       const input = sheetInput();
-      const { html, tsv, tracker } = buildRidesSheet(data, input);
+      const { html, tsv, tracker } = buildRidesSheet(timing ? withLeaveTimes(data, timing.earliest) : data, input);
       if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
         await navigator.clipboard.write([new ClipboardItem({
           "text/html": new Blob([html], { type: "text/html" }),
@@ -521,7 +525,7 @@ export default function CarpoolBuilder({ eventId, carpoolId, initialName, destin
   /** Save the layout; `published` true publishes it (and writes its tab in the team's carpool
    * sheet, when one is linked). `doneMsg` replaces the usual message. */
   const save = (publish: boolean, doneMsg?: string) => start(async () => {
-    const r = await saveCarpool(carpoolId, eventId, name, data, publish, publish ? buildRidesGrid(data, sheetInput()) : undefined);
+    const r = await saveCarpool(carpoolId, eventId, name, data, publish, publish ? buildRidesGrid(timing ? withLeaveTimes(data, timing.earliest) : data, sheetInput()) : undefined);
     if ("error" in r) { setMsg(doneMsg ? `${doneMsg} — but saving failed: ${r.error}` : r.error); return; }
     setPublished(publish);
     const sheet = !r.sheet ? "" : "error" in r.sheet ? ` · couldn't update the carpool sheet: ${r.sheet.error}` : ` · wrote “${r.sheet.tab}” in the carpool sheet`;
@@ -610,6 +614,7 @@ export default function CarpoolBuilder({ eventId, carpoolId, initialName, destin
           <span className="text-xs" style={{ color: "var(--g-grey-600)" }}>Everyone else stays put; locked cars aren&apos;t touched.</span>
         </div>
       )}
+      {timing && <LeaveTimes cars={goingCars} riders={effRiders} timing={timing} routes={routes} />}
       {!destination && <p className="card !p-3 text-xs text-amber-700">This day has no location coordinates, so Optimize and the route map are off — you can still build the sheet by hand.</p>}
 
       {/* The sheet — laid out like the Google Sheets template, horizontally scrollable.

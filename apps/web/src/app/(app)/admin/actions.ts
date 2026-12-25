@@ -185,7 +185,8 @@ export async function deleteSavedLocation(fd: FormData) {
 /** Create one event per entry (used by the "add practice days" widget). Returns created ids in input order. */
 export async function createEventsBatch(input: {
   kind: "practice" | "race" | "social" | "other";
-  items: { title: string; starts_at: string; ends_at: string | null; rsvp_deadline: string | null }[];
+  items: { title: string; starts_at: string; ends_at: string | null; rsvp_deadline: string | null; arrive_by: string | null }[];
+  leave_asap: boolean; driver_stats: boolean;
   location_name: string | null; location_lat: number | null; location_lon: number | null; notes: string | null;
   /** When set, an event (group) wrapping all the days is created with this name. */
   groupName?: string | null;
@@ -205,6 +206,7 @@ export async function createEventsBatch(input: {
   }
   const { data, error } = await supabase.from("events").insert(input.items.map((it) => ({
     org_id: org.id, created_by: userId, kind: input.kind, group_id: groupId, title: it.title, starts_at: it.starts_at, ends_at: it.ends_at, rsvp_deadline: it.rsvp_deadline,
+    leave_asap: input.leave_asap, arrive_by: input.leave_asap ? it.arrive_by : null, driver_stats: input.driver_stats,
     location_name: input.location_name, location_lat: input.location_lat, location_lon: input.location_lon, notes: input.notes ? cleanHtml(input.notes) : null,
   }))).select("id, starts_at");
   if (error) return { error: error.message };
@@ -220,6 +222,7 @@ export async function createEventsBatch(input: {
 export async function updateEventDay(input: {
   id: string; title: string; starts_at: string; ends_at: string | null; rsvp_deadline: string | null;
   location_name: string | null; location_lat: number | null; location_lon: number | null; notes: string | null;
+  leave_asap: boolean; arrive_by: string | null; driver_stats: boolean;
 }): Promise<AdminState> {
   const { org } = await requireAdmin();
   const supabase = await createClient();
@@ -228,11 +231,13 @@ export async function updateEventDay(input: {
     title: input.title.trim(), starts_at: input.starts_at, ends_at: input.ends_at, rsvp_deadline: input.rsvp_deadline,
     location_name: input.location_name, location_lat: input.location_lat, location_lon: input.location_lon,
     notes: input.notes ? cleanHtml(input.notes) : null,
+    leave_asap: input.leave_asap, arrive_by: input.leave_asap ? input.arrive_by : null, driver_stats: input.driver_stats,
     needs_info: false, // an edited day is no longer "missing info"
   }).eq("id", input.id).eq("org_id", org.id).select("group_id").maybeSingle();
   if (error) return { error: error.message };
   after(() => syncEventToGoogle(input.id)); // mirror to the team Google Calendar
   revalidatePath("/events"); revalidatePath("/dashboard"); revalidatePath("/admin/events"); revalidatePath(`/events/${input.id}`);
+  revalidatePath("/statistics");
   if (ev?.group_id) revalidatePath(`/groups/${ev.group_id}`);
   return { ok: true };
 }
@@ -443,7 +448,7 @@ export async function updateStatCells(changes: { userId: string; key: string; va
   const ids = [...new Set(changes.map((c) => String(c?.userId)))];
   const [{ data: mem }, { data: trips }, { data: counts }] = await Promise.all([
     supabase.from("memberships").select("user_id").eq("org_id", org.id).in("user_id", ids),
-    supabase.from("carpool_trips").select("driver_id, passenger_ids, distance_km, duration_min").eq("org_id", org.id).in("driver_id", ids),
+    supabase.from("carpool_trips").select("driver_id, passenger_ids, distance_km, duration_min, event:events!inner(driver_stats)").eq("org_id", org.id).eq("event.driver_stats", true).in("driver_id", ids),
     supabase.rpc("attendance_counts", { org: org.id }),
   ]);
   const onTeam = new Set((mem ?? []).map((m) => m.user_id));

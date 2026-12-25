@@ -38,6 +38,9 @@ function resolve<T>(target: string | undefined, i: number, sections: Section<T>[
   return i + 1 < sections.length ? i + 1 : SUBMIT;
 }
 
+/** The form field holding a question's answer; a "day" marker's is its attendance choice. */
+export const answerField = (qid: string) => (qid.startsWith("day_") ? `ev_${qid.slice(4)}_choice` : `q_${qid}`);
+
 /** Where Next goes from section i. Like Google Forms: the last answered "go to section
  * based on answer" question in the section wins; otherwise the section's own "After
  * section" setting (ignored on the last section, which submits). */
@@ -45,8 +48,8 @@ export function nextTarget<T>(sections: Section<T>[], i: number, questionOf: (it
   let chosen: string | undefined;
   for (const it of sections[i].items) {
     const q = questionOf(it);
-    if (!q?.branch || (q.type !== "single_choice" && q.type !== "yes_no")) continue;
-    const v = valueOf(q.id);
+    if (!q?.branch || (q.type !== "single_choice" && q.type !== "yes_no" && q.type !== "day") || q.hidden) continue;
+    const v = valueOf(q.type === "day" ? `day_${q.event_id}` : q.id);
     if (typeof v === "string" && q.branch[v]) chosen = q.branch[v];
   }
   if (chosen) return resolve(chosen, i, sections);

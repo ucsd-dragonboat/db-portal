@@ -15,6 +15,7 @@ import { writeCarpoolTab, type SheetWrite } from "@/lib/carpool-sheet";
 import { getAccessToken, getSheetTabs, parseSheetUrl, SheetApiError } from "@/lib/google-sheets";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { driveMatrixWithSource, routeDrive } from "@/lib/routing";
+import { leaveTiming } from "@/lib/leave-timing";
 import { loadDayRiders } from "@/lib/day-riders";
 import { startRun, updateRun } from "@/lib/carpool-runs";
 import type { Json, Profile, RideChoice } from "@/lib/database.types";
@@ -176,7 +177,7 @@ export async function optimizeLayout(carpoolId: string | null, eventId: string, 
 
   const runId = await startRun(supabase, { orgId: org.id, eventId, trigger: "manual" });
   const routed = await driveMatrixWithSource(points, org.id);
-  const res = optimizeCarpool(cars, pool, destination, routed?.matrix ?? EMPTY_MATRIX);
+  const res = optimizeCarpool(cars, pool, destination, routed?.matrix ?? EMPTY_MATRIX, { timing: leaveTiming(event, day.earliest) ?? undefined });
   const going: DirSet = { ...splitByCampus(res.cars, matchText, clean.collegeKeywords), diy: clean.going.diy };
   const seatedAt = { ...clean.seatedAt, ...seatSnapshot({ ...clean, going }, all) };
   const placed = toSeat.filter((id) => res.cars.some((c) => c.passengerIds.includes(id))).length;

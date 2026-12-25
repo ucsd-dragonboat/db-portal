@@ -2,7 +2,8 @@ import Link from "next/link";
 import { requireAdmin } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import type { FormQuestion, Profile, Rsvp } from "@/lib/database.types";
-import { layoutMembers, upgradeCarpoolData, type Rider } from "@db/carpool";
+import { layoutMembers, parseClock, upgradeCarpoolData, type Rider } from "@db/carpool";
+import { leaveTiming } from "@/lib/leave-timing";
 import { riderFromRsvp } from "@/lib/riders";
 import { flattenAnswer } from "@/lib/response-grid";
 import { htmlToText } from "@/lib/html";
@@ -104,6 +105,7 @@ export default async function AdminCarpoolPage({ searchParams }: { searchParams:
 
   const riders: Record<string, Rider> = {}, drivers: { id: string; seats: number }[] = [], needsRide: string[] = [];
   const pickupNames: Record<string, string> = {};
+  const earliest: Record<string, number> = {};
   // Riders whose answer was an on-campus spot → its name: they're on campus in the TOTAL
   // panel whether or not a campus keyword matches the name.
   const campusSpots: Record<string, string> = {};
@@ -158,6 +160,8 @@ export default async function AdminCarpoolPage({ searchParams }: { searchParams:
     const other = elsewhere.get(out.rider.id);
     if (other) { elsewhereNames.push({ name: out.rider.name, layout: other }); continue; }
     riders[out.rider.id] = out.rider;
+    const leave = parseClock(r.earliest_leave);
+    if (leave != null) earliest[out.rider.id] = leave;
     const pk = r.pickup_location_id ? pickupBy.get(r.pickup_location_id) : null;
     pickupNames[out.rider.id] = pk?.name ?? r.pickup_address ?? "";
     if (r.ride === "needs_ride" && (pk || (r.pickup_address && savedSpotNames.has(r.pickup_address.trim().toLowerCase()))))
@@ -232,7 +236,7 @@ export default async function AdminCarpoolPage({ searchParams }: { searchParams:
         riders={riders} drivers={drivers} needsRide={needsRide} saved={saved}
         pickupNames={pickupNames} campusSpots={campusSpots} funFactQuestions={funFactQuestions} funFactAnswers={funFactAnswers}
         sheetImport={org.is_demo ? null : { connected: !!google }}
-        addable={addable} addedIds={addedIds} spots={spots} />
+        addable={addable} addedIds={addedIds} spots={spots} timing={leaveTiming(event, earliest)} />
     </div>
   );
 }
