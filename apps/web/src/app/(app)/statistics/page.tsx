@@ -21,7 +21,7 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
   const [{ data: members }, { data: trips }, { data: counts }] = await Promise.all([
     supabase.from("memberships").select("*, profile:profiles(*)").eq("org_id", org.id),
     // Each trip's day and its event's name, for the Times Drove breakdown.
-    supabase.from("carpool_trips").select("*, event:events(title, starts_at, group:event_groups(name))").eq("org_id", org.id),
+    supabase.from("carpool_trips").select("*, event:events(title, starts_at, driver_stats, group:event_groups(name))").eq("org_id", org.id),
     tab === "general" ? supabase.rpc("attendance_counts", { org: org.id }) : Promise.resolve({ data: [] as { user_id: string; n: number }[] }),
   ]);
   const roster = ((members ?? []) as (Membership & { profile: Profile })[]).sort((a, b) => a.profile.full_name.localeCompare(b.profile.full_name));
@@ -32,15 +32,17 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
   const carpoolTrips: Trip[] = ((trips ?? []) as CarpoolTrip[]).map((t) => ({
     driverId: t.driver_id, passengerIds: t.passenger_ids, distanceKm: t.distance_km, durationMin: t.duration_min,
   }));
-  const driverStats = computeDriverStats(carpoolTrips);
 
   // Times Drove ⓘ: drives per event — an event group's days merge into one line under
   // the group's name ("Time Trials (2)"); a day without a group uses its own title.
-  type TripEvent = { title: string; starts_at: string; group: { name: string } | null } | null;
+  type TripEvent = { title: string; starts_at: string; driver_stats: boolean; group: { name: string } | null } | null;
   const eventOf = new Map(((trips ?? []) as (CarpoolTrip & { event: TripEvent })[]).map((t) => [t.event_id, t.event]));
-  const perEvent = drivesByEvent(((trips ?? []) as CarpoolTrip[]).map((t) => ({
+  // Driving totals leave out days switched off in their settings; who-rode-with-whom doesn't.
+  const countedTrips = ((trips ?? []) as (CarpoolTrip & { event: TripEvent })[]).filter((t) => t.event?.driver_stats !== false).map((t) => ({
     eventId: t.event_id, driverId: t.driver_id, passengerIds: t.passenger_ids, distanceKm: t.distance_km, durationMin: t.duration_min,
-  })));
+  }));
+  const driverStats = computeDriverStats(countedTrips);
+  const perEvent = drivesByEvent(countedTrips);
   const drivesBreakdown = (userId: string, adjustment: number): { label: string; count: number }[] => {
     const byName = new Map<string, { count: number; latest: string }>();
     for (const [eventId, count] of Object.entries(perEvent[userId] ?? {})) {

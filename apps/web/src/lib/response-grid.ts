@@ -1,3 +1,4 @@
+import { clockLabel, parseClock } from "@db/carpool";
 import { toChoice, ATTENDANCE_OPTIONS, attendancePrompt } from "@/lib/attendance";
 import { htmlToText } from "@/lib/html";
 import { fmtSortable } from "@/lib/format";
@@ -43,6 +44,7 @@ export function buildResponseGrid(input: {
     if (!r) return "";
     const c = toChoice(r); let s = choiceLabel[c ?? ""] ?? "";
     if (r.ride === "driver") s += ` (${r.seats ?? "?"} seats)`;
+    if (r.earliest_leave) s += ` · can leave ${clockLabel(parseClock(r.earliest_leave) ?? 0)}`;
     if (r.ride === "needs_ride") s += ` @ ${r.pickup_location_id ? pickupName.get(r.pickup_location_id) ?? "?" : r.pickup_address ?? "home"}`;
     if (r.note) s += ` — ${r.note}`;
     return s;

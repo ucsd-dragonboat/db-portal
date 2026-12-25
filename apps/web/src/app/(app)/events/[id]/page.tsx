@@ -8,6 +8,7 @@ import LocalTime from "@/components/local-time";
 import RsvpForm from "./rsvp-form";
 import type { Rsvp } from "@/lib/database.types";
 import { layoutMembers, upgradeCarpoolData } from "@db/carpool";
+import { shownLayout } from "@/lib/leave-timing";
 import CarpoolSheetView from "@/components/carpool-sheet-view";
 import { driverPagePath } from "@/lib/driver-trip";
 import RaceDayView from "@/components/race-day-view";
@@ -66,12 +67,12 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
         {sheets.map((sh, i) => (
           <div key={i} className="mt-6">
             <h2 className="font-semibold mb-2">{sheets.length > 1 ? `Carpool — ${sh.name}` : "Carpool"}{sheets.length > 1 && i === 0 && layoutMembers(sh.data).has(userId) && <span className="ml-2 text-xs font-normal" style={{ color: "var(--g-green)" }}>you’re in this one</span>}</h2>
-            <CarpoolSheetView data={sh.data} names={names} driverHref={(d) => !d.startsWith("x:") && (isAdmin || d === userId) ? driverPagePath(id, sh.id, d) : null} />
+            <CarpoolSheetView data={shownLayout(sh.data, event, rsvps ?? [])} names={names} driverHref={(d) => !d.startsWith("x:") && (isAdmin || d === userId) ? driverPagePath(id, sh.id, d) : null} />
           </div>
         ))}
         <div className="mt-6">
           {closed && !isAdmin ? <p className="card text-sm text-slate-600">RSVPs are closed. {mine ? `Your response: ${mine.status}` : ""}</p>
-            : <RsvpForm eventId={id} existing={mine} defaultSeats={profile.car_passengers} defaultPickupId={profileDefaultSpot(profile)} pickups={pickups ?? []} />}
+            : <RsvpForm eventId={id} askLeave={event.leave_asap} existing={mine} defaultSeats={profile.car_passengers} defaultPickupId={profileDefaultSpot(profile)} pickups={pickups ?? []} />}
         </div>
       </section>
       <aside className="space-y-4">

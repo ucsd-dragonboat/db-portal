@@ -12,6 +12,7 @@ import EditDay from "@/components/edit-day";
 import Icon from "@/components/icon";
 import { createFormForGroup } from "@/app/(app)/admin/forms/actions";
 import { upgradeCarpoolData } from "@db/carpool";
+import { shownLayout } from "@/lib/leave-timing";
 import CarpoolSheetView from "@/components/carpool-sheet-view";
 import AutoRefresh from "@/components/auto-refresh";
 import { latestRuns, queuedDays, runLabel } from "@/lib/carpool-runs";
@@ -153,7 +154,7 @@ export default async function GroupOverviewPage({ params }: { params: Promise<{ 
                     {(cps.length > 1 || (isAdmin && !cp.published)) && (
                       <div className="text-xs font-medium">{cps.length > 1 ? cp.name : ""}{isAdmin && !cp.published && <span className="chip ml-1 !py-0 text-[10px]">draft</span>}</div>
                     )}
-                    <CarpoolSheetView data={upgradeCarpoolData(cp.data, names)} names={names} />
+                    <CarpoolSheetView data={shownLayout(upgradeCarpoolData(cp.data, names), ev, rsvps ?? [])} names={names} />
                   </div>
                 ))}
               </div>

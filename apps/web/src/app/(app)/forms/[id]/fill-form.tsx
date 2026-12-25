@@ -11,12 +11,12 @@ const RichEditor = dynamic(() => import("@/components/rich-editor"), {
 });
 import { submitForm, type SubmitState } from "./actions";
 import AttendanceFields from "@/components/attendance-fields";
-import { attendancePrompt } from "@/lib/attendance";
+import { attendancePrompt, toChoice } from "@/lib/attendance";
 import LocalTime from "@/components/local-time";
 import type { Event, FormQuestion, Rsvp } from "@/lib/database.types";
 import type { CampusSpot } from "@/lib/campus-spots";
 import Icon from "@/components/icon";
-import { SUBMIT, nextTarget, splitSections } from "@/lib/form-sections";
+import { SUBMIT, answerField, nextTarget, splitSections } from "@/lib/form-sections";
 import FileUploadField from "@/components/file-upload-field";
 import { isFileAnswer, type FileAnswer } from "@/lib/form-files";
 
@@ -67,7 +67,7 @@ export default function FillForm({ formId, events, rsvpBy, questions, existingAn
   // questions list position each day; days without a marker (older forms) come first.
   // Section markers split them into pages (lib/form-sections.ts); a leading marker stays
   // first so unmarked days land in section 1.
-  type FormItem = { day: { prompt: string | null; event: Event } } | { q: FormQuestion };
+  type FormItem = { day: { prompt: string | null; event: Event }; marker?: FormQuestion } | { q: FormQuestion };
   const dayByEvent = new Map(events.map((e) => [e.event.id, e]));
   const marked = new Set(questions.filter((q) => q.type === "day").map((q) => q.event_id));
   const lead = questions[0]?.type === "section" ? [questions[0]] : [];
@@ -75,10 +75,10 @@ export default function FillForm({ formId, events, rsvpBy, questions, existingAn
     ...lead.map((q) => ({ q })),
     ...events.filter((e) => !marked.has(e.event.id)).map((e) => ({ day: e })),
     ...questions.slice(lead.length).flatMap<FormItem>((q) => q.type === "day"
-      ? (q.event_id && !q.hidden && dayByEvent.has(q.event_id) ? [{ day: dayByEvent.get(q.event_id)! }] : [])
+      ? (q.event_id && !q.hidden && dayByEvent.has(q.event_id) ? [{ day: dayByEvent.get(q.event_id)!, marker: q }] : [])
       : [{ q }]),
   ];
-  const questionOf = (it: FormItem) => ("q" in it ? it.q : null);
+  const questionOf = (it: FormItem) => ("q" in it ? it.q : it.marker ?? null);
   const sections = splitSections(items, questionOf);
   const paged = sections.length > 1;
 
@@ -90,9 +90,9 @@ export default function FillForm({ formId, events, rsvpBy, questions, existingAn
   const [history, setHistory] = useState([0]);
   const [missing, setMissing] = useState<Set<string>>(new Set());
   const current = history[history.length - 1];
-  const savedValue = (qid: string) => { const v = existingAnswers?.[qid]; return v === true ? "yes" : v === false ? "no" : v; };
+  const savedValue = (qid: string) => { if (qid.startsWith("day_")) return toChoice(rsvpBy[qid.slice(4)]); const v = existingAnswers?.[qid]; return v === true ? "yes" : v === false ? "no" : v; };
   const targetFrom = (page: number) => nextTarget(sections, page, questionOf,
-    formRef.current ? ((qid) => new FormData(formRef.current!).get(`q_${qid}`)) : savedValue);
+    formRef.current ? ((qid) => new FormData(formRef.current!).get(answerField(qid))) : savedValue);
   const [target, setTarget] = useState(() => nextTarget(sections, 0, questionOf, savedValue));
 
   /** Required answers the browser can't check (paragraphs, checkbox groups) on this page. */
@@ -133,7 +133,7 @@ export default function FillForm({ formId, events, rsvpBy, questions, existingAn
       return (
         <Q key={event.id} required title={prompt || <><Icon name={dayIdx % 2 ? "moon" : "sun"} /> {attendancePrompt(null, event)}</>}
           meta={<><LocalTime iso={event.starts_at} />{event.location_name && <> · <Icon name="pin" /> {event.location_name}</>}</>} help={event.notes ?? undefined}>
-          <AttendanceFields prefix={`ev_${event.id}_`} existing={rsvpBy[event.id] ?? null} pickups={pickups} defaultSeats={defaultSeats} defaultPickupId={defaultPickupId} fixedSpot={campusPickup} />
+          <AttendanceFields prefix={`ev_${event.id}_`} existing={rsvpBy[event.id] ?? null} pickups={pickups} defaultSeats={defaultSeats} defaultPickupId={defaultPickupId} fixedSpot={campusPickup} askLeave={event.leave_asap} />
         </Q>
       );
     }

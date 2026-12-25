@@ -17,9 +17,11 @@ import type { CampusSpot } from "@/lib/campus-spots";
  * `pickups` are the on-campus spots (pickup + saved locations, lib/campus-spots.ts);
  * `fixedSpot` is the form creator's chosen spot, which replaces the rider's choice.
  */
-export default function AttendanceFields({ prefix, existing, pickups, defaultSeats, defaultPickupId = null, fixedSpot = null, required = true, showNote = true }: {
+export default function AttendanceFields({ prefix, existing, pickups, defaultSeats, defaultPickupId = null, fixedSpot = null, required = true, showNote = true, askLeave = false }: {
   prefix: string; existing: Rsvp | null; pickups: CampusSpot[]; defaultSeats: number | null; defaultPickupId?: string | null;
   fixedSpot?: string | null; required?: boolean; showNote?: boolean;
+  /** "Leave as early as possible" day: drivers and riders give their earliest leave time. */
+  askLeave?: boolean;
 }) {
   const [choice, setChoice] = useState<AttendanceChoice | null>(toChoice(existing));
   const fixed = fixedSpot && pickups.some((p) => p.id === fixedSpot) ? fixedSpot : null;
@@ -47,6 +49,13 @@ export default function AttendanceFields({ prefix, existing, pickups, defaultSea
         ...(pickups.length ? [{ key: "ride_on", value: o.value, label: "Yes, and I need a ride on campus", checked: choice === o.value && campus === "on", select: () => { setChoice(o.value); chooseOnCampus(); } }] : []),
         { key: "ride_off", value: o.value, label: "Yes, and I need a ride off campus", checked: choice === o.value && campus === "off", select: () => { setChoice(o.value); chooseOffCampus(); } },
       ]);
+  const leaveTime = askLeave && (
+    <div className="space-y-1 pb-1">
+      <div className="font-medium"><Icon name="due" /> What&apos;s the ABSOLUTE earliest you can leave? <span className="gf-required">*</span></div>
+      <input name={`${prefix}earliest_leave`} type="time" required={required} defaultValue={existing?.earliest_leave?.slice(0, 5) ?? ""} className="input-line w-40" />
+      <p className="text-xs" style={{ color: "var(--g-grey-600)" }}>Your car leaves when everyone in it is free, so count from when your last class or work ends.</p>
+    </div>
+  );
   return (
     <div className="space-y-2">
       <div>
@@ -59,6 +68,7 @@ export default function AttendanceFields({ prefix, existing, pickups, defaultSea
       </div>
       {choice === "yes_driver" && (
         <div className="ml-2 mt-3 pl-3 border-l-2 text-sm space-y-1" style={{ borderColor: "var(--g-purple)" }}>
+          {leaveTime}
           <div className="font-medium">How many can you drive (excluding you)?</div>
           <input name={`${prefix}seats`} type="number" min={1} max={14} required defaultValue={existing?.seats ?? (defaultSeats ? defaultSeats : 3)} className="input-line w-40" />
           <div className="font-medium pt-2"><Icon name="house" /> Where are you driving from?</div>
@@ -71,6 +81,7 @@ export default function AttendanceFields({ prefix, existing, pickups, defaultSea
       )}
       {choice === "yes_needs_ride" && (
         <div className="ml-2 mt-3 pl-3 border-l-2 text-sm space-y-2" style={{ borderColor: "var(--g-purple)" }}>
+          {leaveTime}
           <div className="font-medium"><Icon name={campus === "on" ? "pin" : "house"} /> {campus === "on" ? "Which spot on campus?" : "Where should we pick you up?"}</div>
           <input type="hidden" name={`${prefix}campus`} value={campus} />
           {campus === "on" ? (
