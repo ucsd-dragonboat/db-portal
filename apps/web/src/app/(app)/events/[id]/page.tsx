@@ -6,6 +6,7 @@ import { requireOrg } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import LocalTime from "@/components/local-time";
 import RsvpForm from "./rsvp-form";
+import EditDay from "@/components/edit-day";
 import type { Rsvp } from "@/lib/database.types";
 import { layoutMembers, upgradeCarpoolData } from "@db/carpool";
 import { shownLayout } from "@/lib/leave-timing";
@@ -32,6 +33,9 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
   const { data: teammates } = (lineups?.length || carpools?.length)
     ? await supabase.from("profiles").select("id, full_name, email")
     : { data: [] };
+  const { data: savedLocations } = isAdmin
+    ? await supabase.from("saved_locations").select("*").eq("org_id", org.id).order("sort_order").order("name")
+    : { data: [] };
   const names: Record<string, string> = {};
   for (const t of teammates ?? []) names[t.id] = t.full_name || t.email;
   // Every published layout for the day, the one this member is in first.
@@ -53,6 +57,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
             <button className="btn-danger-text text-xs">Delete day</button>
           </ConfirmForm>
         )}
+        {isAdmin && <div className="relative float-right"><EditDay event={event} saved={savedLocations ?? []} /></div>}
         <h1 className="text-2xl font-normal">{event.title} <span className="text-xs uppercase text-slate-400 font-normal">{event.kind}</span></h1>
         <p className="text-slate-600"><LocalTime iso={event.starts_at} />{event.ends_at && <> – <LocalTime iso={event.ends_at} mode="time" /></>}</p>
         {event.location_name && <p className="text-slate-600"><Icon name="pin" /> {event.location_name}</p>}
