@@ -9,6 +9,8 @@ import LocalTime from "@/components/local-time";
 import { deleteForm, saveForm, type FormPayload } from "../actions";
 import EventBatchForm from "@/components/event-batch-form";
 import Icon from "@/components/icon";
+import BannerSettings from "./banner-settings";
+import { FormBannerImage, bannerBand } from "@/components/form-banner";
 import RichEditor from "@/components/rich-editor";
 import RichText from "@/components/rich-text";
 import AttendanceFields from "@/components/attendance-fields";
@@ -202,9 +204,11 @@ export default function FormEditor({ id, initial, events, groups, pickups }: { i
       {mismatches > 0 && <p className="rounded p-2 text-center text-xs" style={{ background: "var(--g-yellow-soft)", color: "#b06000" }}>⚠ {mismatches} question{mismatches > 1 ? "s don’t" : " doesn’t"} match the wording rule {mismatches > 1 ? "they carry" : "it carries"} — anything reading the Google Sheet’s column headers may miss {mismatches > 1 ? "them" : "it"}. You can still save.</p>}
 
       {/* header card — section 1 once the form has sections */}
-      <div>
-      {nSections > 1 && <span className="gf-section-tab">Section 1 of {nSections}</span>}
-      <div className="gf-header space-y-2">
+      <div className="relative">
+      <BannerSettings banner={f.banner ?? null} onChange={(b) => set("banner", b)} />
+      <FormBannerImage banner={f.banner} />
+      {nSections > 1 && <span className={`gf-section-tab ${f.banner?.image ? "mt-3" : ""}`}>Section 1 of {nSections}</span>}
+      <div className={`gf-header space-y-2 ${f.banner?.image && nSections <= 1 ? "mt-3" : ""}`} style={bannerBand(f.banner)}>
         <input value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="Untitled form" className="input-line text-[32px] leading-tight" />
         <RichEditor value={f.description} onChange={(html) => set("description", html)} minRows={8} placeholder={"Form description — meetup times, reminders, who to DM…"} />
         {!isTemplate && <div className="grid grid-cols-2 gap-4 pt-2 text-sm">
