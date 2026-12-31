@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { headers } from "next/headers";
 import {
+  DEFAULT_MAX_STOPS,
   guestMatchText, guestRiders, layoutMembers, layoutRiders, locationKey, movedRiders, optimizeCarpool, ridersIn, seatSnapshot, splitByCampus, upgradeCarpoolData,
   type CarpoolDataV2, type CostMatrix, type GuestCol, type DirSet, type LatLon, type Rider,
 } from "@db/carpool";
@@ -177,12 +178,16 @@ export async function optimizeLayout(carpoolId: string | null, eventId: string, 
 
   const runId = await startRun(supabase, { orgId: org.id, eventId, trigger: "manual" });
   const routed = await driveMatrixWithSource(points, org.id);
-  const res = optimizeCarpool(cars, pool, destination, routed?.matrix ?? EMPTY_MATRIX, { timing: leaveTiming(event, day.earliest) ?? undefined });
+  const maxStops = clean.maxStops ?? DEFAULT_MAX_STOPS;
+  const res = optimizeCarpool(cars, pool, destination, routed?.matrix ?? EMPTY_MATRIX, { timing: leaveTiming(event, day.earliest) ?? undefined, hardStopCap: maxStops });
   const going: DirSet = { ...splitByCampus(res.cars, matchText, clean.collegeKeywords), diy: clean.going.diy };
   const seatedAt = { ...clean.seatedAt, ...seatSnapshot({ ...clean, going }, all) };
   const placed = toSeat.filter((id) => res.cars.some((c) => c.passengerIds.includes(id))).length;
+  // Someone with a pickup spot left out while a car still has a seat: only the stop limit does that.
+  const stopLimited = res.unassigned.some((id) => pool[id]?.location)
+    && res.cars.some((c) => !c.locked && pool[c.driverId]?.location && c.passengerIds.length < c.capacity - 1);
   const message = `${mode === "moved" ? `Re-seated ${placed}/${toSeat.length} moved rider${toSeat.length === 1 ? "" : "s"}` : `Seated ${placed}/${toSeat.length} rider${toSeat.length === 1 ? "" : "s"}`}`
-    + (res.unassigned.length ? ` · ${res.unassigned.length} couldn't be placed (no address or cars full)` : "")
+    + (res.unassigned.length ? ` · ${res.unassigned.length} couldn't be placed (${stopLimited ? `cars are at the ${maxStops}-stop limit — raise Max stops and Optimize again` : "no address or cars full"})` : "")
     + (routed ? ` · drive times via ${routed.provider}` : " · routing unavailable, used straight-line estimates");
   await updateRun(supabase, runId, { status: "done", detail: message.split(" · ")[0], provider: routed?.provider ?? null, carpoolId });
   return { ok: true, going, seatedAt, provider: routed?.provider ?? null, moved, unassigned: res.unassigned.length, message };

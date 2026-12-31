@@ -85,4 +85,13 @@ describe('optimizeCarpool with leave times', () => {
       }
     }
   })
+  it('fills a car only up to the stop limit it is given', () => {
+    const riders = roster(at('D'), ...[1, 2, 3, 4].map((i) => at(`p${i}`, i / 50)))
+    const run = (hardStopCap?: number) => optimizeCarpool([car('D', 5)], riders, dest, none, { hardStopCap }).unassigned.length
+    expect([run(), run(4), run(1)]).toEqual([1, 0, 3])
+  })
+  it('keeps a layout\'s stop limit when it is saved, and drops nonsense', () => {
+    expect(upgradeCarpoolData({ v: 2, maxStops: 4 }, {}).maxStops).toBe(4)
+    expect(upgradeCarpoolData({ v: 2, maxStops: 99 }, {}).maxStops).toBeUndefined()
+  })
 })

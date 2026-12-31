@@ -67,5 +67,6 @@ export { isGuestId, newGuestId, layoutRiders, guestMatchText, guestRiders, setOr
 export type { SheetEntry } from './guests'
 export { parseAttending, detectColumns, parseTimestamp, sheetResponses, suggestMember, matchSpot, sheetNameKey } from './sheet-import'
 export type { SheetColumns, SheetRow } from './sheet-import'
+export { DEFAULT_MAX_STOPS, MAX_MAX_STOPS } from './types'
 export { carLeave, parseClock, clockLabel, withLeaveTimes } from './leave'
 export type { LeaveTiming, CarLeave } from './leave'

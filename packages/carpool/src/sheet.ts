@@ -2,6 +2,7 @@
 // upgrade, per-direction reconciliation against current RSVPs, placement, the
 // TOTAL-panel campus grouping, and the discrepancy tracker.
 
+import { MAX_MAX_STOPS } from './types'
 import type { Car, CarpoolDataV2, CarpoolGuest, DirSet, LatLon, Origin, RideRole } from './types'
 import { locationKey } from './geo'
 import { DEFAULT_CARPOOL_HEADER, DEFAULT_COLLEGE_KEYWORDS } from './types'
@@ -122,6 +123,7 @@ export function upgradeCarpoolData(raw: unknown, matchText: MatchText): CarpoolD
       ...cleanOrigins(r.origins),
       ...cleanSheetNames(r.sheetNames),
       ...(cleanSheetColors(r.colors) ? { colors: cleanSheetColors(r.colors) } : {}),
+      ...(Number.isInteger(r.maxStops) && (r.maxStops as number) >= 1 && (r.maxStops as number) <= MAX_MAX_STOPS ? { maxStops: r.maxStops as number } : {}),
       ...(r.seatedAt && typeof r.seatedAt === 'object'
         ? { seatedAt: Object.fromEntries(Object.entries(r.seatedAt as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string')) }
         : {}),

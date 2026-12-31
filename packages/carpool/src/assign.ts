@@ -11,6 +11,7 @@
 // location bucket. Here the penalty uses the distinct-stop count, so a car
 // carrying 3 riders from one address is penalised for 1 stop, not 3.
 
+import { DEFAULT_MAX_STOPS } from './types'
 import { haversineKm, locationKey } from './geo'
 import type { AssignOptions, AssignResult, Car, Destination, LatLon, Mode, Rider } from './types'
 
@@ -72,8 +73,8 @@ export function assignCarpool(
 ): AssignResult {
   const mode = opts.mode ?? 'pickup'
   const stopPenaltyKm = opts.stopPenaltyKm ?? 20
-  const softStopCap = opts.softStopCap ?? 2
-  const hardStopCap = opts.hardStopCap ?? 3
+  const hardStopCap = opts.hardStopCap ?? DEFAULT_MAX_STOPS
+  const softStopCap = Math.min(opts.softStopCap ?? 2, hardStopCap)
 
   // 1. Clone cars, preserving existing passenger assignments.
   const assigned: Car[] = cars.map(c => ({ ...c, passengerIds: [...c.passengerIds] }))

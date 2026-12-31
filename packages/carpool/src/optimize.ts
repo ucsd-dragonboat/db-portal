@@ -4,6 +4,7 @@
 // straight-line haversine. Falls back to a haversine estimate for any leg the
 // matrix doesn't cover.
 
+import { DEFAULT_MAX_STOPS } from './types'
 import { assignCarpool } from './assign'
 import { haversineKm, locationKey } from './geo'
 import { carLeave, type LeaveTiming } from './leave'
@@ -73,16 +74,6 @@ function leg(a: LatLon, b: LatLon, m: CostMatrix): { durMin: number; distKm: num
   return { durMin: (km / FALLBACK_KMH) * 60, distKm: km }
 }
 
-function permutations<T>(items: T[]): T[][] {
-  if (items.length <= 1) return [items]
-  const out: T[][] = []
-  for (let i = 0; i < items.length; i++) {
-    const rest = [...items.slice(0, i), ...items.slice(i + 1)]
-    for (const p of permutations(rest)) out.push([items[i], ...p])
-  }
-  return out
-}
-
 /**
  * Cost of a car's route, trying every ordering of its distinct stops (≤ hard
  * stop cap, so at most a handful) and taking the cheapest. Cost = driver route
@@ -124,28 +115,44 @@ function bestRoute(
     }
   }
 
+  // Depth-first over stop orders, dropping any that already cost as much as the best one.
+  // A leg costs its drive plus the minutes it adds for everyone on board.
+  const n = stopList.length
+  const start = mode === 'dropoff' ? destination : home
+  const end = mode === 'dropoff' ? home : destination
+  const fromStart = stopList.map(s => leg(start, s.loc, m))
+  const toEnd = stopList.map(s => leg(s.loc, end, m))
+  const between = stopList.map(s => stopList.map(t => leg(s.loc, t.loc, m)))
+  const total = stopList.reduce((k, s) => k + s.ids.length, 0)
+  const legCost = (l: { durMin: number; distKm: number }, moved: number) =>
+    l.durMin * (timeWeight + (mode === 'dropoff' ? total - moved : moved) * rideTimeWeight) + l.distKm * distWeight
+
   let best = Infinity
   let bestOrder = stopList
   let bestDur = 0
-  for (const order of permutations(stopList)) {
-    const points =
-      mode === 'dropoff'
-        ? [destination as LatLon, ...order.map(s => s.loc), home]
-        : [home, ...order.map(s => s.loc), destination as LatLon]
-    const legs = []
-    for (let i = 0; i < points.length - 1; i++) legs.push(leg(points[i], points[i + 1], m))
-    let cost = 0
-    for (const l of legs) cost += l.durMin * timeWeight + l.distKm * distWeight
-    // Passenger ride time: pickup — onboard from their stop to the destination;
-    // dropoff — onboard from the destination until their stop.
-    for (let s = 0; s < order.length; s++) {
-      let onboard = 0
-      if (mode === 'dropoff') for (let i = 0; i <= s; i++) onboard += legs[i].durMin
-      else for (let i = s + 1; i < legs.length; i++) onboard += legs[i].durMin
-      cost += onboard * order[s].ids.length * rideTimeWeight
+  const order: number[] = []
+  const used = stopList.map(() => false)
+  // `moved` = passengers picked up (or dropped off) so far.
+  const visit = (cost: number, dur: number, moved: number) => {
+    if (cost >= best) return
+    const last = order[order.length - 1]
+    if (order.length === n) {
+      const l = toEnd[last]
+      const c = cost + legCost(l, moved)
+      if (c < best) { best = c; bestOrder = order.map(i => stopList[i]); bestDur = dur + l.durMin }
+      return
     }
-    if (cost < best) { best = cost; bestOrder = order; bestDur = legs.reduce((n, l) => n + l.durMin, 0) }
+    for (let i = 0; i < n; i++) {
+      if (used[i]) continue
+      const l = last == null ? fromStart[i] : between[last][i]
+      used[i] = true
+      order.push(i)
+      visit(cost + legCost(l, moved), dur + l.durMin, moved + stopList[i].ids.length)
+      order.pop()
+      used[i] = false
+    }
   }
+  visit(0, 0, 0)
   return { cost: best, passengerIds: [...bestOrder.flatMap(s => s.ids), ...unlocated], durMin: bestDur }
 }
 
@@ -165,12 +172,20 @@ export function optimizeCarpool(
   const timeWeight = opts.timeWeight ?? 1
   const distWeight = opts.distWeight ?? 1
   const rideTimeWeight = opts.rideTimeWeight ?? 0.5
-  const hardStopCap = opts.hardStopCap ?? 3
+  const hardStopCap = opts.hardStopCap ?? DEFAULT_MAX_STOPS
   const maxPasses = opts.maxPasses ?? 30
 
   const { timing } = opts
 
+  // The same car comes up many times over the search.
+  const seen = new Map<string, number>()
   const carCost = (car: Car) => {
+    const key = [car.driverId, ...[...car.passengerIds].sort()].join()
+    let cost = seen.get(key)
+    if (cost == null) seen.set(key, (cost = freshCarCost(car)))
+    return cost
+  }
+  const freshCarCost = (car: Car) => {
     const route = bestRoute(car, riders, destination, matrix, timeWeight, distWeight, rideTimeWeight, mode)
     if (!timing) return route.cost
     const { leave } = carLeave(car, timing.earliest)
