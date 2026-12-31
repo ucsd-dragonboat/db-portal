@@ -5,6 +5,7 @@ import { requireAdmin } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import type { FormQuestion } from "@/lib/database.types";
 import FormEditor from "./editor";
+import type { FormBanner } from "@/lib/form-banner";
 import FormTabs from "@/components/form-tabs";
 import AutoRefresh from "@/components/auto-refresh";
 import CarpoolStatusBadge from "@/components/carpool-status";
@@ -35,7 +36,7 @@ export default async function AdminFormEditPage({ params }: { params: Promise<{ 
       {carpools}
       <FormEditor
         id={id}
-        initial={{ title: form.title, description: form.description, due_at: form.due_at, status: form.status, ask_weight: form.ask_weight, ...(form.campus_pickup ? { campus_pickup: form.campus_pickup } : {}), questions: (form.questions as unknown as FormQuestion[]) ?? [], events: (links ?? []).map((l) => ({ event_id: l.event_id, prompt: l.prompt })) }}
+        initial={{ title: form.title, description: form.description, due_at: form.due_at, status: form.status, ask_weight: form.ask_weight, ...(form.campus_pickup ? { campus_pickup: form.campus_pickup } : {}), ...(form.banner ? { banner: form.banner as FormBanner } : {}), questions: (form.questions as unknown as FormQuestion[]) ?? [], events: (links ?? []).map((l) => ({ event_id: l.event_id, prompt: l.prompt })) }}
         events={events ?? []}
         groups={(groups ?? []).filter((g) => (events ?? []).some((e) => e.group_id === g.id))}
         pickups={pickups ?? []}

@@ -322,6 +322,7 @@ export type Form = {
   questions: Json;   // FormQuestion[]
   ask_weight: boolean;
   campus_pickup: string | null; // migration 0037: fixed on-campus spot, null = riders choose
+  banner?: Json | null; // migration 0049: { color?, image? } — see lib/form-banner.ts
   carpools_generated_at: string | null; // set once the auto-carpool cron has processed this form
   sheet_spreadsheet_id: string | null;  // linked Google Sheet; responses mirror into it
   sheet_tab_id: number | null;          // tab gid; null until the first sync creates the tab
@@ -502,7 +503,7 @@ export type Database = {
       };
       forms: {
         Row: Row<Form>;
-        Insert: Insert<Form, "id" | "description" | "due_at" | "status" | "questions" | "ask_weight" | "campus_pickup" | "carpools_generated_at" | "sheet_spreadsheet_id" | "sheet_tab_id" | "sheet_linked_by" | "deadline_reminder_sent_at" | "created_by" | "created_at" | "updated_at">;
+        Insert: Insert<Form, "id" | "description" | "due_at" | "status" | "questions" | "ask_weight" | "campus_pickup" | "banner" | "carpools_generated_at" | "sheet_spreadsheet_id" | "sheet_tab_id" | "sheet_linked_by" | "deadline_reminder_sent_at" | "created_by" | "created_at" | "updated_at">;
         Update: Partial<Form>;
         Relationships: [
           { foreignKeyName: "forms_org_id_fkey"; columns: ["org_id"]; isOneToOne: false; referencedRelation: "organizations"; referencedColumns: ["id"] },

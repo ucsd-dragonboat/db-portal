@@ -9,6 +9,8 @@ import type { Event, FormQuestion, Rsvp } from "@/lib/database.types";
 import FillForm from "./fill-form";
 import RichText from "@/components/rich-text";
 import Icon from "@/components/icon";
+import { FormBannerImage, bannerBand } from "@/components/form-banner";
+import type { FormBanner } from "@/lib/form-banner";
 import type { Metadata } from "next";
 import { tabTitle } from "@/lib/tab-title";
 
@@ -44,8 +46,11 @@ export default async function FormFillPage({ params, searchParams }: { params: P
 
   // The title card tops every page; the description and "Your info" only page 1, as
   // Google Forms does with sections.
+  const banner = form.banner as FormBanner | null | undefined;
   const titleCard = (withDescription: boolean) => (
-    <div className="gf-header">
+    <>
+    {withDescription && <FormBannerImage banner={banner} />}
+    <div className="gf-header" style={bannerBand(banner)}>
       <h1 className="text-[32px] leading-tight font-normal">{form.title}</h1>
       {withDescription && form.description && <div className="mt-3" style={{ color: "var(--g-grey-900)" }}><RichText text={form.description} /></div>}
       <div className="mt-4 pt-3 border-t text-sm flex flex-wrap gap-x-4 gap-y-1" style={{ borderColor: "var(--g-grey-300)" }}>
@@ -54,6 +59,7 @@ export default async function FormFillPage({ params, searchParams }: { params: P
         <span className="gf-required">* Indicates required question</span>
       </div>
     </div>
+    </>
   );
   const yourInfo = (
     <div className="gf-card text-sm">

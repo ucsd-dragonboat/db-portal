@@ -9,6 +9,8 @@ import type { FormQuestion, Json } from "@/lib/database.types";
 import { cleanHtml, isHtml } from "@/lib/html";
 import { defaultSheetColumns } from "@/lib/google-sheets";
 import { syncFormToSheet } from "@/lib/sheet-sync";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { BANNER_BUCKET, BANNER_MAX_BYTES, BANNER_TYPES, cleanBanner, type FormBanner } from "@/lib/form-banner";
 
 /** Start a form from a template. "practice" = the automatic weight question is on; "blank" = custom questions only. */
 export async function createForm(fd: FormData) {
@@ -40,7 +42,7 @@ export async function createFromTemplate(fd: FormData) {
   const { data: tpl } = await supabase.from("forms").select("*").eq("id", String(fd.get("template_id"))).eq("org_id", org.id).eq("status", "template").maybeSingle();
   if (!tpl) throw new Error("Template not found");
   const { data, error } = await supabase.from("forms")
-    .insert({ org_id: org.id, created_by: userId, title: tpl.title, description: tpl.description, questions: tpl.questions, ask_weight: tpl.ask_weight, ...(await defaultSheetColumns(userId)) })
+    .insert({ org_id: org.id, created_by: userId, title: tpl.title, description: tpl.description, questions: tpl.questions, ask_weight: tpl.ask_weight, ...(tpl.banner ? { banner: tpl.banner } : {}), ...(await defaultSheetColumns(userId)) })
     .select("id").single();
   if (error) throw new Error(error.message);
   redirect(`/admin/forms/${data.id}`);
@@ -60,7 +62,7 @@ export async function createFormForGroup(fd: FormData) {
   const { data: tpl } = await supabase.from("forms").select("*").eq("org_id", org.id).eq("status", "template").order("created_at").limit(1).maybeSingle();
   const { data: form, error } = await supabase.from("forms")
     .insert({ org_id: org.id, created_by: userId, title: `${group.name} Form`,
-      description: tpl?.description ?? "", questions: tpl?.questions ?? [], ask_weight: tpl?.ask_weight ?? true, ...(await defaultSheetColumns(userId)) })
+      description: tpl?.description ?? "", questions: tpl?.questions ?? [], ask_weight: tpl?.ask_weight ?? true, ...(tpl?.banner ? { banner: tpl.banner } : {}), ...(await defaultSheetColumns(userId)) })
     .select("id").single();
   if (error) throw new Error(error.message);
   if (events?.length) await supabase.from("form_events").insert(events.map((e, i) => ({ form_id: form.id, event_id: e.id, sort_order: i })));
@@ -73,6 +75,8 @@ export type FormPayload = {
   ask_weight: boolean;
   /** Fixed on-campus pickup spot (migration 0037); left out unless set, so saving works before the migration runs. */
   campus_pickup?: string | null;
+  /** Banner colour/image (migration 0049); left out unless set, so saving works before the migration runs. */
+  banner?: FormBanner | null;
   questions: FormQuestion[];
   events: { event_id: string; prompt: string | null }[];
 };
@@ -81,7 +85,7 @@ export async function saveForm(id: string, p: FormPayload) {
   const { org } = await requireAdmin();
   const supabase = await createClient();
   const { error } = await supabase.from("forms")
-    .update({ title: p.title.trim() || "Untitled form", description: cleanHtml(p.description), due_at: p.due_at, status: p.status, ask_weight: p.ask_weight, ...(p.campus_pickup !== undefined ? { campus_pickup: p.campus_pickup } : {}), questions: p.questions.map((q) => ({ ...q, label: isHtml(q.label) ? cleanHtml(q.label) : q.label, help: q.help ? cleanHtml(q.help) : undefined })) as unknown as Json })
+    .update({ title: p.title.trim() || "Untitled form", description: cleanHtml(p.description), due_at: p.due_at, status: p.status, ask_weight: p.ask_weight, ...(p.campus_pickup !== undefined ? { campus_pickup: p.campus_pickup } : {}), ...(p.banner !== undefined ? { banner: cleanBanner(p.banner, org.id) as Json } : {}), questions: p.questions.map((q) => ({ ...q, label: isHtml(q.label) ? cleanHtml(q.label) : q.label, help: q.help ? cleanHtml(q.help) : undefined })) as unknown as Json })
     .eq("id", id).eq("org_id", org.id);
   if (error) return { error: error.message };
   // Replace event links.
@@ -130,4 +134,16 @@ export async function duplicateForm(fd: FormData) {
     org_id: org.id, created_by: userId, title: `${src.title} (copy)`, description: src.description, questions: src.questions, ask_weight: src.ask_weight, status: "draft", ...(await defaultSheetColumns(userId)),
   }).select("id").single();
   if (copy) redirect(`/admin/forms/${copy.id}`);
+}
+
+/** A one-time signed upload URL for a form banner image (admins only; public bucket, 5 MB, images only). */
+export async function startBannerUpload(input: { name: string; size: number; type: string }): Promise<{ path: string; token: string } | { error: string }> {
+  const { org } = await requireAdmin();
+  if (!BANNER_TYPES.includes(input.type)) return { error: "Use a PNG, JPG, WebP or GIF image." };
+  if (!(input.size > 0) || input.size > BANNER_MAX_BYTES) return { error: "Images must be under 5 MB." };
+  const ext = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" }[input.type];
+  const path = `${org.id}/${crypto.randomUUID()}.${ext}`;
+  const { data, error } = await createAdminClient().storage.from(BANNER_BUCKET).createSignedUploadUrl(path);
+  if (error || !data) return { error: /not found/i.test(error?.message ?? "") ? "Run migration 0049_form_banner.sql first." : error?.message ?? "Couldn’t start the upload." };
+  return { path, token: data.token };
 }
