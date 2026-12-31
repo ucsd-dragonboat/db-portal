@@ -9,8 +9,8 @@ import LocalTime from "@/components/local-time";
 import { deleteForm, saveForm, type FormPayload } from "../actions";
 import EventBatchForm from "@/components/event-batch-form";
 import Icon from "@/components/icon";
-import BannerSettings from "./banner-settings";
-import { FormBannerImage, bannerBand } from "@/components/form-banner";
+import BannerSettings, { BannerImageEditor } from "./banner-settings";
+import { bannerBand } from "@/components/form-banner";
 import RichEditor from "@/components/rich-editor";
 import RichText from "@/components/rich-text";
 import AttendanceFields from "@/components/attendance-fields";
@@ -206,7 +206,7 @@ export default function FormEditor({ id, initial, events, groups, pickups }: { i
       {/* header card — section 1 once the form has sections */}
       <div className="relative">
       <BannerSettings banner={f.banner ?? null} onChange={(b) => set("banner", b)} />
-      <FormBannerImage banner={f.banner} />
+      <BannerImageEditor banner={f.banner ?? null} onChange={(b) => set("banner", b)} />
       {nSections > 1 && <span className={`gf-section-tab ${f.banner?.image ? "mt-3" : ""}`}>Section 1 of {nSections}</span>}
       <div className={`gf-header space-y-2 ${f.banner?.image && nSections <= 1 ? "mt-3" : ""}`} style={bannerBand(f.banner)}>
         <input value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="Untitled form" className="input-line text-[32px] leading-tight" />
