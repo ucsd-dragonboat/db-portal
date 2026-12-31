@@ -11,6 +11,7 @@ import {
   type CarpoolDataV2, type CarpoolGuest, type Destination, type FormChange, type FormRides, type MatchText, type OsrmRoute, type RideRole, type Rider,
   DEFAULT_SHEET_COLORS, sheetColors, textOn, type SheetColorKey,
   withLeaveTimes, type LeaveTiming,
+  DEFAULT_MAX_STOPS, MAX_MAX_STOPS,
   applySheetImport, guestMatchText, layoutRiders, linkGuest, removeGuest as dropGuest, setGuestCol, setOrigin, type SheetEntry,
 } from "@db/carpool";
 import { optimizeLayout, registerForDay, routeCar, saveCarpool, unregisterFromDay } from "./actions";
@@ -587,6 +588,11 @@ export default function CarpoolBuilder({ eventId, carpoolId, initialName, destin
       <div className="card flex flex-wrap items-center gap-2 text-sm">
         <input value={name} onChange={(e) => setName(e.target.value)} className="input w-40 py-1 text-sm font-medium" title="Layout name — members see it above this sheet" aria-label="Layout name" />
         <button type="button" onClick={() => optimize("unplaced")} disabled={!destination || optimizing} title={destination ? "Seat everyone still needing a ride in GOING, using real drive times (existing seats are kept)" : "Needs the day's location coordinates"} className="btn-primary py-1 disabled:cursor-not-allowed">{optimizing ? "Optimizing…" : "Optimize"}</button>
+        <label className="flex items-center gap-1 text-xs" title="Most pickup stops Optimize gives one car. Saved with this layout.">Max stops
+          <select value={data.maxStops ?? DEFAULT_MAX_STOPS} onChange={(e) => { const maxStops = Number(e.target.value); setData((s) => ({ ...s, maxStops })); }} className="input w-auto py-1 text-xs">
+            {Array.from({ length: MAX_MAX_STOPS }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
+          </select>
+        </label>
         <button type="button" onClick={copyGoingToBack} className="btn-secondary py-1">Copy Going → Back</button>
         <button type="button" onClick={copyForSheets} className="btn-secondary py-1" title="Copies the rides laid out like the Master Sheet ride tab — car grids, TOTAL people grid, then the question — with its colours. Paste into cell A1 of a blank Google Sheets tab.">Copy for Sheets</button>
         {changes.length > 0 && (

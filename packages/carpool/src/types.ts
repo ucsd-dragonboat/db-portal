@@ -25,6 +25,11 @@ export type Destination = LatLon & { label?: string }
 
 export type Mode = 'pickup' | 'dropoff'
 
+/** Optimize's stop limit per car unless a layout sets its own, and the most it may set
+ * (every stop order is tried, so the work grows fast with each stop). */
+export const DEFAULT_MAX_STOPS = 3
+export const MAX_MAX_STOPS = 6
+
 export type AssignOptions = {
   mode?: Mode
   /** km-equivalent cost added per distinct stop already on a car. */
@@ -84,6 +89,8 @@ export type CarpoolDataV2 = {
    * saved. A rider whose current spot differs has moved since — the builder offers
    * to re-seat just them. Missing on older rows. */
   seatedAt?: Record<string, string>
+  /** Most pickup stops Optimize gives one car in this layout; missing = DEFAULT_MAX_STOPS. */
+  maxStops?: number
   /** Per-direction ride roles that differ from the person's form response (this layout
    * only — the RSVP is never edited). Missing = same as the form. */
   roles?: { going?: Record<string, RideRole>; back?: Record<string, RideRole> }
